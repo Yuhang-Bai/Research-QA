@@ -28,8 +28,8 @@
         };
     </script>
     <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
-  <script type="module" crossorigin src="./assets/index-QrtMbt28.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CkMyDgWD.css">
+  <script type="module" crossorigin src="./assets/index-CVHFR2qK.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-D1-qbiLR.css">
 </head>
 <body>
     <div class="modal hidden auth-screen" id="auth-screen">
@@ -223,6 +223,7 @@
                     <button type="button" data-editor-view="preview" aria-pressed="false">Preview</button>
                     <button type="button" data-editor-view="split" aria-pressed="false">Split view</button>
                     <button type="button" id="insert-link-btn">[[ Link ]]</button>
+                    <button type="button" id="ai-draft-btn" aria-haspopup="dialog" aria-controls="ai-draft-dialog">AI draft</button>
                 </div>
                 <div class="composer-grid">
                     <div class="editor-panel">
@@ -242,6 +243,77 @@
             </aside>
         </div>
     </div>
+    <dialog id="ai-draft-dialog" aria-labelledby="ai-heading">
+        <header>
+            <h2 id="ai-heading">Draft a problem</h2>
+            <button type="button" class="icon-btn" id="ai-close" aria-label="Close">&times;</button>
+        </header>
+        <div class="draft-panes">
+            <section>
+                <div class="draft-row">
+                    <label id="ai-idea-label" for="ai-idea">Your idea</label>
+                    <button id="ai-use-current" type="button"></button>
+                </div>
+                <textarea id="ai-idea" rows="5" autofocus></textarea>
+                <div class="draft-row">
+                    <label for="ai-language" id="ai-language-label">Write in</label>
+                    <select id="ai-language">
+                        <option value="en">English</option>
+                        <option value="zh">中文</option>
+                    </select>
+                </div>
+                <details id="ai-connection">
+                    <summary id="ai-settings-label">Connect OpenAI</summary>
+                    <p id="ai-setup" class="draft-help"></p>
+                    <label for="ai-endpoint" id="ai-endpoint-label"></label>
+                    <input id="ai-endpoint" type="url" value="http://127.0.0.1:43127" autocomplete="off" spellcheck="false">
+                    <label for="ai-code" id="ai-code-label"></label>
+                    <input type="password" id="ai-code" autocomplete="off" spellcheck="false" maxlength="128">
+                    <div class="draft-row">
+                        <a id="ai-guide" href="https://github.com/Yuhang-Bai/Research-QA/blob/main/docs/ai-drafting.zh.md" target="_blank" rel="noopener noreferrer"></a>
+                        <button type="button" id="ai-disconnect"></button>
+                    </div>
+                </details>
+                <button id="ai-generate" class="primary-btn" type="button"></button>
+                <button id="ai-local" class="secondary-btn" type="button" hidden></button>
+                <p id="ai-cost" class="draft-help"></p>
+                <details class="draft-web">
+                    <summary id="ai-web-label"></summary>
+                    <div class="draft-web-actions">
+                        <a id="ai-chatgpt" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">ChatGPT <span aria-hidden="true">↗</span></a>
+                        <a id="ai-gemini" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">Gemini <span aria-hidden="true">↗</span></a>
+                    </div>
+                    <details id="ai-instructions">
+                        <summary id="ai-prompt-label"></summary>
+                        <textarea readonly id="ai-prompt" rows="6" aria-labelledby="ai-prompt-label"></textarea>
+                        <button id="ai-copy" type="button" class="secondary-btn"></button>
+                    </details>
+                    <p class="draft-help" id="ai-privacy"></p>
+                </details>
+            </section>
+            <section>
+                <div class="draft-row">
+                    <label id="ai-answer-label" for="ai-answer">Draft source</label>
+                    <button type="button" id="ai-clear"></button>
+                </div>
+                <textarea id="ai-answer" rows="5" spellcheck="false"></textarea>
+                <div class="draft-row">
+                    <strong id="ai-preview-label">Preview</strong>
+                    <label class="draft-check"><input type="checkbox" id="ai-use-title" checked><span id="ai-title-label"></span></label>
+                </div>
+                <div id="ai-preview">
+                    <h3 id="ai-preview-title"></h3>
+                    <div class="rich-text" id="ai-preview-body"></div>
+                </div>
+                <aside id="ai-questions" hidden></aside>
+            </section>
+        </div>
+        <footer>
+            <span role="status" id="ai-status"></span>
+            <button class="secondary-btn" id="ai-cancel" type="button"></button>
+            <button class="primary-btn" id="ai-apply" type="button" disabled></button>
+        </footer>
+    </dialog>
     <dialog class="research-dialog" id="research-dialog" aria-labelledby="research-title">
         <header><h2 id="research-title"></h2><form method="dialog"><button class="icon-btn" id="research-close">&times;</button></form></header>
         <div id="research-content"></div>

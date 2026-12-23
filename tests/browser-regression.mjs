@@ -1312,3 +1312,117 @@ test('research notebook preview on desktop and mobile', async t => {
     if (math) await p.locator('#composer-preview mjx-container').first().waitFor();
     await directoryScreenshot(p, 'research-editor');
 });
+
+const draftCode = 'synthetic-connection-code';
+const draftUrl = 'http://127.0.0.1:43127/draft';
+
+test('AI drafting sends just idea and language, reviews before saving and keeps clarifications separate', async t => {
+    const c = await context(t);
+    const math = process.env.RESEARCH_QA_MATHJAX_DIR;
+    if (math) {
+        await c.route('https://cdn.jsdelivr.net/npm/mathjax@3/es5/**', route => {
+            const target = path.resolve(math, new URL(route.request().url()).pathname.split('/es5/')[1]);
+            if (!target.startsWith(path.resolve(math) + path.sep)) return route.abort();
+            return route.fulfill({ path: target });
+        });
+    }
+    const requests = [];
+    const draft = { title: 'Planar Turán Number of $C_8$',
+        statement: 'Let $G$ be a planar graph on $n$ vertices containing no copy of $C_8$. Determine the maximum possible number of edges in $G$, denoted by\n\n$$\\operatorname{ex}_{\\mathcal P}(n,C_8).$$',
+        questions: ['是否需要限定顶点数的范围？'] };
+    await c.route(draftUrl, route => {
+        requests.push([route.request().postDataJSON(), route.request().headers().authorization]);
+        return route.fulfill({ headers: { 'Access-Control-Allow-Origin': new URL(base).origin }, json: draft });
+    });
+    await c.addInitScript(() => {
+        if (location.hostname === '127.0.0.1') localStorage.setItem('rq_v2_language', 'zh');
+    });
+    await seed(c, researchFixture());
+    const p = await open(c);
+    const before = await read(p);
+    await p.locator('#create-item-btn').click();
+    await p.locator('#ai-draft-btn').click();
+    const idea = '我想研究一个有 n 个顶点的平面图，不含 8 圈，最多能有多少条边？';
+    await p.locator('#ai-idea').fill(idea);
+    await p.locator('#ai-language').selectOption('en');
+    await p.locator('#ai-code').fill('sk-' + 'x'.repeat(45));
+    assert.equal(await p.locator('#ai-code').inputValue(), '');
+    await p.locator('#ai-code').fill(draftCode);
+    await p.locator('#ai-generate').click();
+    await p.locator('#ai-questions').waitFor();
+    assert.deepEqual(requests, [[{ idea, language: 'en' }, 'Bearer ' + draftCode]]);
+    assert.deepEqual(await read(p), before);
+    assert.equal(await p.locator('#ai-code').inputValue(), '');
+    if (math) {
+        await p.locator('#ai-preview-body mjx-container[display="true"]').first().waitFor();
+        await p.evaluate(() => document.fonts.ready);
+    }
+    await directoryScreenshot(p, 'draft-desktop');
+    await p.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(p);
+    assert.ok(await p.locator('#ai-draft-dialog').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await directoryScreenshot(p, 'draft-mobile');
+    await p.locator('#ai-apply').click();
+    assert.equal(await p.locator('#composer-title-input').inputValue(), draft.title);
+    assert.deepEqual(await read(p), before);
+    await save(p);
+    const saved = (await read(p)).items.find(row => row.title === draft.title);
+    assert.equal(saved.desc, draft.statement);
+    assert.equal(await p.evaluate(code => JSON.stringify([localStorage, sessionStorage]).includes(code), draftCode), false);
+    assert.ok(!JSON.stringify(await read(p)).includes(draftCode));
+});
+
+test('AI manual drafting preserves the original on cancel and supports undo after explicit replacement', async t => {
+    const c = await context(t);
+    await seed(c, [problem()]);
+    const p = await open(c, '?item=a');
+    await beginEdit(p, 'My draft title');
+    await p.locator('#ai-draft-btn').click();
+    assert.equal(await p.locator('#ai-idea').inputValue(), '');
+    await p.locator('#ai-use-current').click();
+    assert.equal(await p.locator('#ai-idea').inputValue(), 'Original statement');
+    assert.match(await p.locator('#ai-prompt').inputValue(), /Do not solve/);
+    await p.locator('#ai-answer').fill('# New title\n\nUpdated text $y$');
+    await p.locator('#ai-use-title').uncheck();
+    p.once('dialog', d => d.dismiss());
+    await p.locator('#ai-apply').click();
+    assert.equal(await p.locator('#ai-draft-dialog').isVisible(), true);
+    await p.keyboard.press('Escape');
+    assert.equal(await p.locator('.cm-content').innerText(), 'Original statement');
+    await p.locator('#ai-draft-btn').click();
+    p.once('dialog', d => d.accept());
+    await p.locator('#ai-apply').click();
+    assert.equal(await p.locator('#composer-title-input').inputValue(), 'My draft title');
+    assert.equal(await p.locator('.cm-content').innerText(), 'Updated text $y$');
+    await p.keyboard.press('Control+z');
+    assert.equal(await p.locator('.cm-content').innerText(), 'Original statement');
+    assert.equal((await read(p)).items[0].title, 'Original A');
+    p.once('dialog', d => d.accept());
+    await p.locator('#cancel-composer-btn').click();
+    await p.locator('#new-note-btn').click();
+    assert.equal(await p.locator('#ai-draft-btn').isVisible(), false);
+});
+
+test('AI quota failures and stopped responses leave existing text intact', async t => {
+    const c = await context(t);
+    let held;
+    await c.route(draftUrl, route => route.fulfill({ status: 429, json: { error: 'limit' },
+        headers: { 'Access-Control-Allow-Origin': new URL(base).origin } }));
+    await seed(c, [problem()]);
+    const p = await open(c, '?item=a');
+    await p.locator('#edit-problem-btn').click();
+    await p.locator('#ai-draft-btn').click();
+    await p.locator('#ai-idea').fill('My input');
+    await p.locator('#ai-code').fill(draftCode);
+    await p.locator('#ai-generate').click();
+    await until(async () => (await p.locator('#ai-status').innerText()).includes('quota'));
+    assert.equal(await p.locator('#ai-idea').inputValue(), 'My input');
+    await c.route(draftUrl, route => { held = route; });
+    await p.locator('#ai-generate').click();
+    await until(() => held);
+    await p.locator('#ai-generate').click();
+    await held.fulfill({ json: { title: 'Late', statement: 'Unexpected', questions: [] } }).catch(() => {});
+    assert.equal(await p.locator('#ai-answer').inputValue(), '');
+    await p.locator('#ai-close').click();
+    assert.equal(await p.locator('.cm-content').innerText(), 'Original statement');
+});

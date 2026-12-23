@@ -93,6 +93,13 @@ export function createMarkdownEditor({ host, initialValue = '', placeholderText 
             // Each document owns its undo history.
             view.setState(createState(nextValue));
         },
+        replaceBody(text) {
+            view.dispatch({
+                changes: { from: 0, to: view.state.doc.length, insert: text },
+                selection: { anchor: 0 },
+                scrollIntoView: true
+            });
+        },
         insert(text) {
             view.dispatch(view.state.replaceSelection(text));
             view.focus();

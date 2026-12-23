@@ -2,5 +2,9 @@ node_modules/
 dist/
 .DS_Store
 .vite-preview*.log
+.env
+.env.*
+.dev.vars*
+.wrangler/
 src-tauri/target/
 src-tauri/gen/

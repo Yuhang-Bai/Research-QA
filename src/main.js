@@ -15,6 +15,7 @@ import { createMainDatabase, createSharedItem, fetchMainDatabase, fetchSharedIte
 import { noteFields, parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './data/workspace.js';
 import { sameValue } from './data/merge.js';
 import { ResearchTools } from './lib/research-tools.js';
+import { ProblemDrafting } from './lib/problem-drafting.js';
 import { labels, insertReply, matchingNotes, noteLabel, replyDepth } from './lib/research.js';
 import { createMarkdownEditor } from './lib/editor.js';
 import { createProblemDirectory } from './lib/directory.js';
@@ -699,6 +700,7 @@ class ResearchQaApp {
             composer: this.elements.composer
         });
         this.research = new ResearchTools(this);
+        this.drafting = new ProblemDrafting(this);
         this.editor = createMarkdownEditor({
             host: this.elements.editorHost,
             placeholderText: 'Markdown / LaTeX',
@@ -829,6 +831,7 @@ class ResearchQaApp {
 
         this.applyNotebookLanguage();
         this.research.translate();
+        this.drafting.translate();
         this.updateLegacyImportButton();
         this.updateDisableLockButton();
         this.refreshComposerChrome();
@@ -847,6 +850,7 @@ class ResearchQaApp {
 
     refreshComposerChrome() {
         const note = this.composerState.kind === 'note';
+        document.getElementById('ai-draft-btn').hidden = note || Boolean(this.visitorGistId);
         document.getElementById('note-options').classList.toggle('hidden', !note);
         this.elements.composerTitleLabel.textContent = note ? this.literal('Note title', '笔记标题') : this.text('titleLabel');
         this.elements.composerTitleInput.placeholder = note ? this.literal('Optional title or formula', '可选，支持公式') : this.text('titlePlaceholder');
@@ -931,6 +935,7 @@ class ResearchQaApp {
 
     bindEvents() {
         this.research.bind();
+        this.drafting.bind();
         document.addEventListener('click', event => {
             const action = event.target.closest('.topbar-actions button, .item-menu-content button');
             if (action) action.closest('details').open = false;
@@ -961,6 +966,10 @@ class ResearchQaApp {
         });
         document.addEventListener('keydown', event => {
             if (event.defaultPrevented || this.research.dialog.open) return;
+            if (this.drafting.dialog.open) {
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') event.preventDefault();
+                return;
+            }
             if (event.key === 'Escape') {
                 if (this.directory.expanded) { event.preventDefault(); this.directory.closeExpanded(); return; }
                 if (!this.elements.authScreen.classList.contains('hidden')) return;
@@ -2817,6 +2826,7 @@ class ResearchQaApp {
     closeComposer({ discard = false } = {}) {
         if (this.saving && !discard) return false;
         if (!discard && this.hasUnsavedComposer() && !window.confirm(this.literal('Discard the unsaved draft?', '放弃尚未保存的草稿？'))) return false;
+        this.drafting.reset();
         this.research.finishDraft();
         this.composerState = { open: false, kind: 'problem', noteId: null };
         this.elements.workspace.classList.remove('composer-open');
@@ -3641,6 +3651,7 @@ class ResearchQaApp {
             this.closeConfigModal();
             if (previousKey !== this.databaseCacheKey) {
                 this.localRevision = undefined;
+                this.drafting.disconnect();
                 await this.research.load();
             }
             if (createdMainGist) {

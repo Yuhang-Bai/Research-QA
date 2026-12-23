@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "ai": "node ai/start.mjs",
     "dev": "vite --open /index.src.html",
     "build": "vite build && node scripts/prepare-pages-dist.mjs",
     "preview": "vite preview --open /",
