@@ -30,6 +30,7 @@
     <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
     <link rel="stylesheet" href="./styles.css">
     <link rel="stylesheet" href="./notebook.css">
+    <link rel="stylesheet" href="./research.css">
 </head>
 <body>
     <div class="modal hidden auth-screen" id="auth-screen">
@@ -74,6 +75,9 @@
                 <button class="top-btn ghost hidden" id="back-home-btn">Back to problems</button>
                 <button class="top-btn" id="sync-btn">Sync</button>
                 <button class="top-btn" id="export-btn">Export</button>
+                <button class="top-btn" id="journal-btn">Drafts &amp; history</button>
+                <button class="top-btn" id="macros-btn">LaTeX macros</button>
+                <button class="top-btn hidden" id="compare-btn">Compare with Gist</button>
                 <button class="top-btn" id="import-btn">Import</button>
                 <button class="top-btn" id="config-btn">Settings</button>
                 <div class="workspace-storage"><span id="storage-label">Local-first</span><span id="sync-status" role="status">Not connected</span></div>
@@ -138,6 +142,8 @@
                             <button class="pill-btn soft" id="pin-item-btn">Pin</button>
                             <button class="pill-btn soft" id="share-item-btn">Share</button>
                             <button class="pill-btn soft" id="pdf-item-btn">Export PDF</button>
+                            <button class="pill-btn" id="source-btn">Export Markdown / LaTeX</button>
+                            <button class="pill-btn" id="history-btn">Version history</button>
                             <button class="pill-btn" id="open-item-tab-btn">Open in new tab</button>
                             <button class="pill-btn hidden" id="restore-item-btn">Restore</button>
                             <button class="pill-btn warn hidden" id="destroy-item-btn">Delete permanently</button>
@@ -168,6 +174,16 @@
                         </div>
                         <div class="rich-text" id="problem-render"></div>
                     </section>
+                    <section class="research-progress hidden" id="research-progress">
+                        <div class="progress-bar">
+                            <button id="progress-toggle" aria-expanded="false" aria-controls="progress-rows">
+                                <span aria-hidden="true" class="progress-chevron"></span><strong id="progress-label">Research progress</strong>
+                                <span id="progress-count"></span>
+                            </button>
+                            <button class="pill-btn" id="progress-add">+ Log progress</button>
+                        </div>
+                        <div id="progress-rows" hidden></div>
+                    </section>
                     <section class="reader-card" id="notes-section">
                         <div class="section-heading">
                             <div>
@@ -194,6 +210,10 @@
                         <span>Title</span>
                         <input type="text" id="composer-title-input" placeholder="Enter a problem title">
                     </label>
+                    <div id="note-options" class="hidden">
+                        <label class="field"><span id="category-label">Type</span><select id="note-category"></select></label>
+                        <label class="field"><span id="stage-label">Progress</span><select id="note-stage"></select></label>
+                    </div>
                     <label class="field" id="composer-preamble-field">
                         <span>LaTeX preamble</span>
                         <textarea id="composer-preamble-input" rows="4" placeholder="\def\R{\mathbb{R}}"></textarea>
@@ -203,11 +223,13 @@
                     <button type="button" data-editor-view="source" aria-pressed="true">Edit</button>
                     <button type="button" data-editor-view="preview" aria-pressed="false">Preview</button>
                     <button type="button" data-editor-view="split" aria-pressed="false">Split view</button>
+                    <button type="button" id="insert-link-btn">[[ Link ]]</button>
                 </div>
                 <div class="composer-grid">
                     <div class="editor-panel">
                         <div class="panel-caption">Source</div>
                         <div id="editor-host" class="editor-host"></div>
+                        <div id="formula-lens" class="rich-text" hidden></div>
                     </div>
                     <div class="preview-panel">
                         <div class="panel-caption">Preview</div>
@@ -221,6 +243,10 @@
             </aside>
         </div>
     </div>
+    <dialog class="research-dialog" id="research-dialog" aria-labelledby="research-title">
+        <header><h2 id="research-title"></h2><form method="dialog"><button class="icon-btn" id="research-close">&times;</button></form></header>
+        <div id="research-content"></div>
+    </dialog>
     <dialog class="directory-dialog" id="directory-dialog" aria-labelledby="directory-title">
         <div class="directory-heading"><h2 id="directory-title">Problem directory</h2><button class="secondary-btn" id="close-directory-btn">Back to reading</button></div>
     </dialog>

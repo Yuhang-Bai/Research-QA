@@ -251,6 +251,9 @@ test('unknown non-empty remote is never overwritten by a dirty local cache', asy
         tx.oncomplete = () => { db.close(); resolve(); }; }; })); await setup.close();
     const p = await open(c); await clickAction(p, '#sync-btn');
     await until(async () => (await p.locator('#toast-stack').innerText()).includes('base version is unknown'));
+    await clickAction(p, '#compare-btn');
+    await p.locator('.version-diff').first().waitFor({ state: 'attached' });
+    assert.match(await p.locator('#research-content').textContent(), /Keep remote/);
     assert.equal(patches, 0); assert.equal((await read(p, mainKey)).items[0].title, 'Original A'); assert.equal(await read(p, mainKey + ':dirty'), true);
 });
 
@@ -464,6 +467,10 @@ test('visitor shares remain read-only and do not expose the owned library', asyn
     assert.equal(await p.locator('#edit-problem-btn').isEnabled(), false);
     assert.equal(await p.locator('#new-note-btn').isEnabled(), false);
     assert.equal(await p.locator('#share-item-btn').isEnabled(), false);
+    await p.locator('#workspace-menu-label').click();
+    for (const selector of ['#journal-btn', '#macros-btn', '#compare-btn', '#progress-add', '[data-note-action="reply"]']) {
+        assert.equal(await p.locator(selector).isVisible(), false);
+    }
     assert.equal((await read(p)).items[0].title, 'Owned private document'); assert.equal(writes, 0);
 });
 
@@ -1129,4 +1136,179 @@ test('opening an editor does not steal focus after the user chooses another fiel
     await p.waitForTimeout(100);
     assert.equal(await p.locator('button[data-editor-view="preview"]').evaluate(button => button === document.activeElement), true);
     assert.deepEqual(await read(p), before);
+});
+
+function researchFixture() {
+    const a = problem('a', '无三角形图的最大边数');
+    const b = problem('b', '二分图与极值构造');
+    a.desc = '给定一个有 n 个顶点的简单图，若它不含三角形，最多可以有多少条边？\n\n先确定上界，再检查等号成立的条件。参考 [[二分图与极值构造#平衡划分]]。';
+    const note = (id, title, category, stage, text) => ({ id, title, category, stage, text, date: a.date });
+    a.answers = [
+        note('n1', '相邻顶点的邻域不相交', 'lemma', 'solved', '固定一条边 uv。若存在共同邻点 w，则 u、v、w 构成三角形，与假设矛盾。'),
+        note('n2', '对所有边求和', 'idea', 'blocked', '每个顶点的度数会被计算多次。能否从度数平方和直接得到上界？'),
+        { ...note('n3', '用柯西不等式估计', 'proof', '', '将度数之和写成边数的两倍，再比较平方和。'), replyTo: 'n2' },
+        note('n4', '核对等号成立的条件', 'question', 'next', '分别考虑顶点数为奇数和偶数的情形。')
+    ];
+    b.answers = [note('n5', '平衡划分', 'idea', '', '将顶点尽量均分，再连接不同部分之间所有可能的边。')];
+    return [a, b];
+}
+
+test('research progress, direct note search, references and backlinks navigate to the right note', async t => {
+    const c = await context(t);
+    const items = researchFixture();
+    await seed(c, items);
+    const p = await open(c);
+    await p.locator('#search-input').fill('共同邻点');
+    await p.locator('.note-result').first().click();
+    await p.locator('[data-note-render="n1"]').waitFor();
+    assert.match(p.url(), /item=a&note=n1/);
+    await p.locator('#progress-rows [data-note="n4"]').click();
+    await p.locator('[data-note-render="n4"]').waitFor();
+    await p.reload();
+    await p.locator('[data-note-render="n4"]').waitFor();
+    await p.locator('#statement-section .research-link').click();
+    await p.locator('[data-note-render="n5"]').waitFor();
+    await p.locator('#context-toggle-btn').click();
+    await p.locator('#context-panel a[data-item="a"]').click();
+    await p.locator('#progress-rows [data-note="n2"]').waitFor();
+    await p.goBack();
+    await p.locator('[data-note-render="n5"]').waitFor();
+    assert.deepEqual((await read(p)).items, items);
+});
+
+test('research replies, classifications, private draft recovery and restore as copy', async t => {
+    const c = await context(t);
+    await seed(c, researchFixture());
+    const p = await open(c, '?item=a');
+    await p.locator('[data-note-action="reply"][data-note-id="n1"]').click();
+    await p.locator('#composer-title-input').fill('New reply');
+    await p.locator('#note-category').selectOption('counterexample');
+    await p.locator('#note-stage').selectOption('refuted');
+    await p.locator('.cm-content').fill('Reply body');
+    await until(async () => (await p.locator('#composer-save-status').innerText()).includes('Draft saved'));
+    assert.equal((await read(p)).items[0].answers.length, 4);
+    await p.close();
+    const q = await open(c);
+    await clickAction(q, '#journal-btn');
+    await q.locator('.journal-row summary').first().click();
+    await q.getByText('Continue editing', { exact: true }).click();
+    await q.locator('#composer').waitFor();
+    assert.equal(await q.locator('#note-category').inputValue(), 'counterexample');
+    assert.equal(await q.locator('#note-stage').inputValue(), 'refuted');
+    assert.equal(await q.locator('.cm-content').innerText(), 'Reply body');
+    await save(q);
+    const saved = (await read(q)).items.find(item => item.id === 'a');
+    assert.equal(saved.answers[1].title, 'New reply');
+    assert.equal(saved.answers[1].replyTo, 'n1');
+    assert.equal(await q.locator('#progress-rows .stage-refuted').count(), 1);
+    await clickAction(q, '#history-btn');
+    await q.locator('.journal-row summary').first().click();
+    await q.getByText('Restore as copy', { exact: true }).click();
+    await q.locator('#research-dialog').waitFor({ state: 'hidden' });
+    const restored = (await read(q)).items;
+    assert.equal(restored.length, 3);
+    assert.deepEqual(restored.find(item => item.id === 'a'), saved);
+    assert.equal(restored.find(item => item.title.includes('(restored)')).answers.length, 4);
+});
+
+test('research editor inserts stable links, previews macros and exports both source formats', async t => {
+    const c = await context(t);
+    await seed(c, researchFixture());
+    const p = await open(c, '?item=a');
+    await clickAction(p, '#macros-btn');
+    await p.locator('#research-content textarea').fill('\\def\\R{\\mathbb{R}}');
+    await p.locator('#research-content button').click();
+    await p.locator('#progress-add').click();
+    assert.equal(await p.locator('#note-stage').inputValue(), 'next');
+    await p.locator('.cm-content').fill('$x\\in\\R$');
+    await p.keyboard.press('End');
+    await p.locator('#formula-lens').waitFor();
+    assert.match(await p.locator('#formula-lens').innerText(), /mathbb/);
+    await p.locator('#insert-link-btn').click();
+    await p.locator('#research-content input').fill('平衡划分');
+    await p.locator('.reference-choice').first().click();
+    await save(p);
+    assert.match((await read(p)).items.find(item => item.id === 'a').answers.at(-1).text, /\[\[id:b\/n5\|/);
+    for (const format of ['md', 'tex']) {
+        await clickAction(p, '#source-btn');
+        const download = p.waitForEvent('download');
+        await p.locator('#research-content button').filter({ hasText: '.' + format }).click();
+        const source = await fs.readFile(await (await download).path(), 'utf8');
+        assert.ok(source.includes('\\def\\R{\\mathbb{R}}'));
+        assert.ok(source.includes('$x\\in\\R$'));
+    }
+});
+
+test('research timeline loads offscreen notes on demand and stays compact on phone', async t => {
+    const c = await context(t);
+    const items = researchFixture();
+    items[0].answers.push(...Array.from({ length: 150 }, (_, i) => ({ id: 'long' + i, text: 'Body ' + i, date: items[0].date })));
+    await seed(c, items);
+    const p = await open(c, '?item=a');
+    await p.locator('[data-note-preview="n1"]:not(.note-pending)').waitFor();
+    assert.ok(await p.locator('.note-pending').count() > 100);
+    await p.locator('[data-note-preview="long149"]').scrollIntoViewIfNeeded();
+    await p.locator('[data-note-preview="long149"]:not(.note-pending)').waitFor();
+    await p.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(p);
+    await p.locator('#progress-add').click();
+    await assertNoHorizontalOverflow(p);
+    await p.locator('#composer-title-input').fill('Draft in a small window');
+    await p.locator('#note-stage').selectOption('blocked');
+    await save(p);
+});
+
+test('research drag keeps expanded DOM and updates the saved order, even after refocus', async t => {
+    const c = await context(t);
+    await seed(c, researchFixture());
+    const p = await open(c, '?item=a&note=n1');
+    const card = id => p.locator('article[data-note-id="' + id + '"]');
+    await p.locator('[data-note-render="n1"]').waitFor();
+    await p.evaluate(() => { window.originalNote = document.querySelector('[data-note-render="n1"]'); });
+    const from = await card('n1').locator('[data-note-drag-handle]').boundingBox();
+    const to = await card('n2').boundingBox();
+    await p.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(to.x + 40, to.y + to.height - 6, { steps: 4 });
+    await p.mouse.up();
+    await until(async () => (await read(p)).items.find(item => item.id === 'a').answers[0].id === 'n2');
+    await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await p.waitForTimeout(120);
+    assert.equal(await p.evaluate(() => window.originalNote === document.querySelector('[data-note-render="n1"]')), true);
+});
+
+test('research notebook preview on desktop and mobile', async t => {
+    const c = await context(t);
+    const items = researchFixture();
+    const math = process.env.RESEARCH_QA_MATHJAX_DIR;
+    if (math) {
+        await c.route('https://cdn.jsdelivr.net/npm/mathjax@3/es5/**', route => {
+            const relative = new URL(route.request().url()).pathname.split('/es5/')[1];
+            const target = path.resolve(math, relative);
+            if (!target.startsWith(path.resolve(math) + path.sep)) return route.abort();
+            return route.fulfill({ path: target });
+        });
+        items[0].desc = items[0].desc.replace(' n ', ' $n$ ');
+        items[0].answers[0].text = '对任意一条边 $uv$，我们有 $d(u)+d(v)\\leq n$。否则存在共同邻点，构成三角形。';
+        items[0].answers[2].text = '由握手引理和柯西不等式，得到 $$4m^2 \\le n \\sum_{v}d(v)^2 \\le mn^2.$$';
+    }
+    await seed(c, [...items, problem('c', '极值图的稳定性'), problem('d', '正则图的独立数'), problem('e', '平面图中的短圈')]);
+    await c.addInitScript(() => {
+        if (location.hostname === '127.0.0.1') localStorage.setItem('rq_v2_language', 'zh');
+    });
+    const p = await open(c, '?item=a');
+    await p.locator('[data-note-preview="n1"]:not(.note-pending)').waitFor();
+    if (math) {
+        await p.locator('[data-note-preview="n1"] mjx-container').first().waitFor();
+        await p.evaluate(() => document.fonts.ready);
+    }
+    await directoryScreenshot(p, 'research-desktop');
+    await p.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(p);
+    await directoryScreenshot(p, 'research-mobile');
+    await p.setViewportSize({ width: 1440, height: 960 });
+    await p.locator('[data-note-action="edit"][data-note-id="n3"]').click();
+    await p.locator('button[data-editor-view="split"]').click();
+    if (math) await p.locator('#composer-preview mjx-container').first().waitFor();
+    await directoryScreenshot(p, 'research-editor');
 });

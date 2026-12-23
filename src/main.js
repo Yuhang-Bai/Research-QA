@@ -12,7 +12,10 @@
 } from './data/config.js';
 import { acknowledgeSync, commitDatabase, getValue, readDatabaseState, replaceFromRemote, setValue } from './data/idb.js';
 import { createMainDatabase, createSharedItem, fetchMainDatabase, fetchSharedItem, saveMainDatabase, saveSharedItem } from './data/gist.js';
-import { parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './data/workspace.js';
+import { noteFields, parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './data/workspace.js';
+import { sameValue } from './data/merge.js';
+import { ResearchTools } from './lib/research-tools.js';
+import { labels, insertReply, matchingNotes, noteLabel, replyDepth } from './lib/research.js';
 import { createMarkdownEditor } from './lib/editor.js';
 import { createProblemDirectory } from './lib/directory.js';
 import { contentTags, contentReferences, matchesLibraryFilter } from './lib/notebook.js';
@@ -371,6 +374,7 @@ function clone(value) {
 
 function normalizeNote(note = {}) {
     return {
+        ...noteFields(note),
         id: typeof note.id === 'string' || Number.isFinite(note.id) ? String(note.id) : createId('note'),
         text: typeof note.text === 'string' ? note.text : '',
         date: typeof note.date === 'string' ? note.date : new Date().toISOString()
@@ -535,6 +539,8 @@ class ResearchQaApp {
         this.viewMode = initialRoute.viewMode;
         this.pageMode = initialRoute.pageMode;
         this.currentId = initialRoute.itemId;
+        this.focusNoteId = initialRoute.noteId;
+        this.scrollToNote = Boolean(this.focusNoteId);
         this.currentItem = null;
         this.currentSummary = null;
         this.currentSource = 'local';
@@ -692,10 +698,12 @@ class ResearchQaApp {
             searchInput: this.elements.searchInput,
             composer: this.elements.composer
         });
+        this.research = new ResearchTools(this);
         this.editor = createMarkdownEditor({
             host: this.elements.editorHost,
             placeholderText: 'Markdown / LaTeX',
-            onChange: (value) => { this.scheduleComposerPreview(value); this.refreshDraftStatus(); }
+            onChange: (value) => { this.scheduleComposerPreview(value); this.research.changed(); },
+            onCursor: () => this.research.previewFormula()
         });
     }
 
@@ -820,6 +828,7 @@ class ResearchQaApp {
         }
 
         this.applyNotebookLanguage();
+        this.research.translate();
         this.updateLegacyImportButton();
         this.updateDisableLockButton();
         this.refreshComposerChrome();
@@ -837,6 +846,10 @@ class ResearchQaApp {
     }
 
     refreshComposerChrome() {
+        const note = this.composerState.kind === 'note';
+        document.getElementById('note-options').classList.toggle('hidden', !note);
+        this.elements.composerTitleLabel.textContent = note ? this.literal('Note title', '笔记标题') : this.text('titleLabel');
+        this.elements.composerTitleInput.placeholder = note ? this.literal('Optional title or formula', '可选，支持公式') : this.text('titlePlaceholder');
         if (this.composerState.kind === 'problem') {
             this.elements.composerModeLabel.textContent = this.text('editProblemMode');
             this.elements.composerTitleText.textContent = this.text('problemEditor');
@@ -844,7 +857,8 @@ class ResearchQaApp {
         }
 
         this.elements.composerModeLabel.textContent = this.text(this.composerState.noteId ? 'editNoteMode' : 'newNoteMode');
-        this.elements.composerTitleText.textContent = this.text('researchNote');
+        const parent = this.currentItem?.answers?.find(row => row.id === this.composerState.replyTo);
+        this.elements.composerTitleText.textContent = parent ? this.literal('Reply to ', '回复 ') + noteLabel(parent) : this.text('researchNote');
     }
 
     updateLegacyImportButton() {
@@ -900,6 +914,8 @@ class ResearchQaApp {
     setEditorView(view) {
         this.editorView = view;
         this.elements.composer.dataset.editorView = view;
+        if (view !== 'source') this.scheduleComposerPreview(this.editor.getValue(), true);
+        this.research.previewFormula();
         document.querySelectorAll('button[data-editor-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.editorView === view)));
     }
 
@@ -914,6 +930,7 @@ class ResearchQaApp {
     }
 
     bindEvents() {
+        this.research.bind();
         document.addEventListener('click', event => {
             const action = event.target.closest('.topbar-actions button, .item-menu-content button');
             if (action) action.closest('details').open = false;
@@ -924,8 +941,8 @@ class ResearchQaApp {
         document.getElementById('open-item-tab-btn').addEventListener('click', () => this.openItemPageInNewTab(this.currentId));
         document.getElementById('context-toggle-btn').addEventListener('click', () => { this.contextVisible = !this.contextVisible; this.renderContext(); });
         document.querySelectorAll('button[data-editor-view]').forEach(button => button.addEventListener('click', () => this.setEditorView(button.dataset.editorView)));
-        this.elements.composerTitleInput.addEventListener('input', () => this.refreshDraftStatus());
-        this.elements.composerPreambleInput.addEventListener('input', () => this.refreshDraftStatus());
+        this.elements.composerTitleInput.addEventListener('input', () => this.research.changed());
+        this.elements.composerPreambleInput.addEventListener('input', () => this.research.changed());
         document.getElementById('library-filters').addEventListener('click', event => {
             const button = event.target.closest('[data-library-filter]'); if (!button) return;
             this.libraryFilter = button.dataset.libraryFilter; this.listLimit = 100; this.renderList();
@@ -943,7 +960,7 @@ class ResearchQaApp {
             if (outline) document.getElementById(outline.dataset.outlineTarget)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
         });
         document.addEventListener('keydown', event => {
-            if (event.defaultPrevented) return;
+            if (event.defaultPrevented || this.research.dialog.open) return;
             if (event.key === 'Escape') {
                 if (this.directory.expanded) { event.preventDefault(); this.directory.closeExpanded(); return; }
                 if (!this.elements.authScreen.classList.contains('hidden')) return;
@@ -995,6 +1012,7 @@ class ResearchQaApp {
         });
 
         this.elements.list.addEventListener('click', (event) => {
+            if (event.target.closest('[data-research-link]')) return;
             if (event.target.closest('[data-load-more]')) {
                 this.listLimit += 100;
                 this.renderList();
@@ -1051,6 +1069,16 @@ class ResearchQaApp {
 
             const noteId = action.dataset.noteId;
             switch (action.dataset.noteAction) {
+                case 'reply':
+                    this.openNoteEditor(null, { replyTo: noteId });
+                    break;
+                case 'copy': {
+                    const link = this.buildRouteUrl({ noteId }).toString();
+                    const fallback = () => window.prompt(this.literal('Note link', '笔记链接'), link);
+                    if (!navigator.clipboard?.writeText) fallback();
+                    else navigator.clipboard.writeText(link).then(() => this.toast(this.literal('Link copied. Opens in this workspace.', '已复制链接，需在相同工作区打开。'))).catch(fallback);
+                    break;
+                }
                 case 'toggle':
                     this.toggleNote(noteId);
                     break;
@@ -1109,7 +1137,9 @@ class ResearchQaApp {
             return;
         }
 
+        await this.research.load();
         const initialState = await readDatabaseState(this.databaseCacheKey);
+        this.localRevision = initialState.revision;
         const cached = initialState.database;
         this.localDirty = initialState.dirty;
         if (cached) {
@@ -1209,11 +1239,12 @@ class ResearchQaApp {
             visitorGistId,
             viewMode,
             itemId,
+            noteId: params.get('note') || '',
             pageMode: visitorGistId || itemId ? 'detail' : 'home'
         };
     }
 
-    buildRouteUrl({ pageMode = this.pageMode, viewMode = this.viewMode, itemId = this.currentId } = {}) {
+    buildRouteUrl({ pageMode = this.pageMode, viewMode = this.viewMode, itemId = this.currentId, noteId = '' } = {}) {
         const url = new URL(window.location.href);
 
         if (this.visitorGistId) {
@@ -1228,6 +1259,7 @@ class ResearchQaApp {
         }
         if (pageMode === 'detail' && itemId) {
             url.searchParams.set('item', itemId);
+            if (noteId && viewMode === 'active') url.searchParams.set('note', noteId);
         }
         return url;
     }
@@ -1243,12 +1275,13 @@ class ResearchQaApp {
         window.history[method]({ pageMode: this.pageMode, viewMode: this.viewMode, itemId: nextItemId }, '', this.buildRouteUrl({
             pageMode: this.pageMode,
             viewMode: this.viewMode,
-            itemId: nextItemId
+            itemId: nextItemId, noteId: this.focusNoteId
         }));
         this.applyRouteMode();
     }
 
     applyRouteMode() {
+        if (this.pageMode === 'home' || this.viewMode === 'trash') this.focusNoteId = '';
         const homeRoute = !this.visitorGistId && this.pageMode === 'home';
         document.documentElement.dataset.route = homeRoute ? 'home' : 'detail';
         this.elements.appShell.classList.toggle('route-home', homeRoute);
@@ -1312,9 +1345,21 @@ class ResearchQaApp {
         this.elements.searchInput.focus({ preventScroll: true });
     }
 
-    async openItemPage(itemId, { replace = false } = {}) {
+    async openItemPage(itemId, { replace = false, noteId = '' } = {}) {
         if (!itemId || this.saving) return;
-        if (String(itemId) === String(this.currentId) && this.pageMode === 'detail') { this.directory.closeExpanded(); this.setLibraryOpen(false); return; }
+        if (String(itemId) === String(this.currentId) && this.pageMode === 'detail') {
+            this.directory.closeExpanded();
+            this.setLibraryOpen(false);
+            if (noteId && (!this.composerState.open || this.closeComposer())) {
+                this.renderContext();
+                if (this.focusNoteId !== noteId) {
+                    this.focusNoteId = noteId;
+                    this.syncRouteState({ replace });
+                }
+                this.jumpToNote(noteId);
+            }
+            return;
+        }
         if (!this.closeComposer()) return;
         const fromHome = this.pageMode === 'home';
         if (fromHome) this.homeListScroll = this.elements.list.scrollTop;
@@ -1324,9 +1369,11 @@ class ResearchQaApp {
         document.querySelector('.main-panel').scrollTop = 0;
         this.pageMode = 'detail';
         this.currentId = itemId;
+        this.focusNoteId = noteId;
+        this.scrollToNote = Boolean(noteId);
         this.syncRouteState({ replace });
         await this.selectItem(itemId, { silent: true });
-        if (fromDirectory) this.elements.detailTitle.focus();
+        if (fromDirectory && !noteId) this.elements.detailTitle.focus();
     }
 
     openItemPageInNewTab(itemId) {
@@ -1357,6 +1404,8 @@ class ResearchQaApp {
         this.viewMode = route.viewMode;
         this.pageMode = route.pageMode;
         this.currentId = route.itemId;
+        this.focusNoteId = route.noteId;
+        this.scrollToNote = Boolean(route.noteId);
         this.updateViewModeButtons();
         this.applyRouteMode();
         if (this.pageMode === 'detail') {
@@ -1418,10 +1467,12 @@ class ResearchQaApp {
     }
 
     async refreshFromStorage() {
-        if (this.visitorGistId || this.requiresUnlock || this.composerState.open || this.saving) return;
+        if (this.visitorGistId || this.requiresUnlock || this.composerState.open || this.saving || this.pendingLocalCommits) return;
         const key = this.databaseCacheKey;
+        if (this.localRevision != null && (await getValue(key + ':revision') || 0) === this.localRevision) return;
         const state = await readDatabaseState(key);
-        if (!state.database || key !== this.databaseCacheKey || this.composerState.open || this.saving) return;
+        if (!state.database || key !== this.databaseCacheKey || this.composerState.open || this.saving || this.pendingLocalCommits) return;
+        this.localRevision = state.revision;
         this.db = normalizeDatabase(state.database);
         this.baseDb = clone(this.db);
         this.reconcileRouteSelection({ replaceRoute: true });
@@ -1452,13 +1503,17 @@ class ResearchQaApp {
             const next = normalizeDatabase(parseWorkspaceSnapshot(database));
             const saved = await replaceFromRemote(key, next, state.revision, version, normalizeDatabase);
             if (key !== this.databaseCacheKey) return;
+            this.localRevision = saved.revision;
+            const unchanged = sameValue(this.db, saved.database);
             this.db = saved.database;
             this.baseDb = clone(this.db);
             this.remoteDbVersion = version;
             this.localDirty = false;
             this.storageChannel?.postMessage(key);
-            this.reconcileRouteSelection({ replaceRoute: true });
-            await this.renderCurrentSelection();
+            if (!unchanged) {
+                this.reconcileRouteSelection({ replaceRoute: true });
+                await this.renderCurrentSelection();
+            }
             this.setStatusKey('statusSynced');
             if (!options.quiet) this.toast(this.text('toastPulledLatest'));
         } catch (error) {
@@ -1487,6 +1542,7 @@ class ResearchQaApp {
             this.db = saved.database;
             this.baseDb = clone(this.db);
             this.localDirty = saved.dirty;
+            this.localRevision = saved.revision;
             this.setStatusKey('statusSavedLocally');
             this.storageChannel?.postMessage(key);
             // Local durability does not wait for the network. The queue and dirty
@@ -1518,7 +1574,7 @@ class ResearchQaApp {
                                 const remote = await fetchMainDatabase(config);
                                 const contents = parseWorkspaceSnapshot(remote.database);
                                 if (contents.items.length || contents.trash?.length) {
-                                    throw new Error('The remote contains data but its base version is unknown. Export your local backup before reconnecting.');
+                                    throw Object.assign(new Error('The remote contains data but its base version is unknown. Export your local backup before reconnecting.'), { code: 'sync-conflict' });
                                 }
                                 // Bootstrap only a verified empty main gist. The
                                 // subsequent version check still guards changes.
@@ -1528,6 +1584,8 @@ class ResearchQaApp {
                         }
                         const saved = await acknowledgeSync(key, sent, version);
                         if (key === this.databaseCacheKey) {
+                            this.research.conflict = false;
+                            this.research.updateMenu();
                             this.remoteDbVersion = saved.version;
                             this.localDirty = saved.dirty;
                             this.setStatusKey(saved.dirty ? 'statusLocalAhead' : (config.mainGistId ? 'statusSynced' : 'statusSavedLocally'));
@@ -1538,6 +1596,12 @@ class ResearchQaApp {
             } catch (error) {
                 if (key === this.databaseCacheKey) {
                     this.setStatusKey('statusLocalAhead');
+                    if (error.code === 'sync-conflict') {
+                        this.research.conflict = true;
+                        this.research.updateMenu();
+                        this.toast(this.literal(error.message + ' See Workspace > Compare with Gist.', '同步冲突，远端版本与本机记录不一致。请打开工作区的「对比 Gist 版本」。'), 'error');
+                        return;
+                    }
                     this.toast(this.literal('Saved locally; sync is pending. ', '已保存到本地，等待同步。') + error.message, 'error');
                 }
             }
@@ -1575,7 +1639,8 @@ class ResearchQaApp {
         }
 
         this.currentSummary = summary;
-        this.expandedNotes.clear();
+        if (this.currentItem?.id !== summary.id) this.expandedNotes.clear();
+        if (this.focusNoteId) this.expandedNotes.add(this.focusNoteId);
 
         if (this.viewMode === 'trash') {
             this.currentItem = clone(summary);
@@ -2227,21 +2292,23 @@ class ResearchQaApp {
         }
 
         const unchanged = orderedNotes.every((note, index) => String(note.id) === String(currentNotes[index].id));
-        if (unchanged) {
-            this.renderNotes();
-            return;
-        }
+        if (unchanged) return;
 
+        const itemId = this.currentId;
         this.currentItem.answers = orderedNotes;
         this.currentItem.date = new Date().toISOString();
 
         try {
             await this.persistCurrentItem();
-            this.renderNotes();
+            if (this.currentId !== itemId) return;
+            // The drag preview already moved the rendered DOM, including MathJax.
+            this.research.progress();
+            this.renderContext();
+            this.elements.heroUpdated.textContent = this.text('updatedAt', { date: formatDate(this.currentItem.date) });
             this.toast(this.literal('Note order saved', '笔记顺序已保存'));
         } catch (error) {
             this.toast(error.message, 'error');
-            this.renderNotes();
+            if (this.currentId === itemId) await this.renderCurrentSelection();
         }
     }
 
@@ -2261,6 +2328,7 @@ class ResearchQaApp {
         this.renderLibraryFilters(collection);
         const term = this.elements.searchInput.value.trim().toLowerCase();
         const reorderEnabled = this.canReorderList(term);
+        const matches = new Map();
         this.elements.viewStatus.textContent = this.viewMode === 'trash'
             ? this.text('viewTrashCount', { count: collection.length })
             : this.text('viewProblemsCount', { count: collection.length });
@@ -2275,8 +2343,9 @@ class ResearchQaApp {
                 return `${entry.parentTitle} ${entry.data.text}`.toLowerCase().includes(term);
             }
 
-            const haystack = [entry.title, entry.desc, ...(entry.answers || []).map((note) => note.text)].join(' ').toLowerCase();
-            return haystack.includes(term);
+            const hits = matchingNotes(entry, term);
+            if (hits.length && this.viewMode === 'active') matches.set(entry, hits);
+            return hits.length > 0 || [entry.title, entry.desc].join(' ').toLowerCase().includes(term);
         });
         const results = document.getElementById('directory-results');
         results.textContent = `${items.length} / ${collection.length}`;
@@ -2302,7 +2371,7 @@ class ResearchQaApp {
 
         const listHtml = `
             <div class="list-card">
-                ${items.slice(0, this.listLimit).map((entry) => this.renderListRow(entry, { reorderEnabled: reorderEnabled && items.length <= this.listLimit })).join('')}
+                ${items.slice(0, this.listLimit).map((entry) => this.renderListRow(entry, { matches: matches.get(entry), reorderEnabled: reorderEnabled && items.length <= this.listLimit })).join('')}
             </div>
             ${items.length > this.listLimit ? `<button class="secondary-btn" data-load-more>${this.literal('Show more', '显示更多')} (${this.listLimit}/${items.length})</button>` : ''}
         `;
@@ -2340,9 +2409,12 @@ class ResearchQaApp {
         const url = escapeHtml(this.buildRouteUrl({ pageMode: 'detail', viewMode: this.viewMode, itemId: entry.id }).toString());
         const id = escapeHtml(entry.id);
         const draggable = options.reorderEnabled ? ` draggable="true" data-draggable="true" data-pin-group="${entry.isPinned ? 'pinned' : 'regular'}"` : '';
+        const hits = options.matches?.map(note =>
+            this.research.link(entry, note, '↳ ' + noteLabel(note), 'note-result').outerHTML).join('');
         return `<article class="problem-row ${active ? 'active' : ''} ${this.viewMode === 'trash' ? 'trash' : ''}" data-item-id="${id}"${draggable}>
             <a class="problem-row-link" href="${url}" title="${escapeHtml(title)}" ${active ? 'aria-current="page"' : ''}><span class="problem-icon" aria-hidden="true">${entry.isPinned ? '⌖' : '▤'}</span><span class="problem-row-text"><h3>${escapeHtml(title)}</h3>${secondary ? `<span class="row-secondary">${escapeHtml(secondary)}</span>` : ''}</span></a>
             <div class="problem-row-actions"><button type="button" class="row-icon-btn" data-list-action="open-tab" data-item-id="${id}" aria-label="${this.literal('Open in new tab', '在新标签页打开')}" title="${this.literal('Open in new tab', '在新标签页打开')}">↗</button>${this.viewMode === 'active' ? `<button type="button" class="row-icon-btn ${entry.isPinned ? 'is-active' : ''}" data-list-action="pin" data-item-id="${id}" aria-label="${entry.isPinned ? this.text('unpin') : this.text('pin')}" title="${entry.isPinned ? this.text('unpin') : this.text('pin')}">⌖</button>` : ''}</div>
+            ${hits ? `<div class="note-results">${hits}</div>` : ''}
         </article>`;
     }
 
@@ -2363,9 +2435,15 @@ class ResearchQaApp {
             + section(this.literal('Related problems', '相关问题'), related.length ? related.map(item => `<button class="context-link" data-related-item="${escapeHtml(item.id)}"><span aria-hidden="true">▤</span><span>${escapeHtml(item.title)}</span><span aria-hidden="true">›</span></button>`).join('') : empty(this.literal('Add a shared #tag to connect problems.', '用相同的 #标签关联问题。')))
             + section(this.literal('On this page', '本页目录'), `<nav class="page-outline">${outline.map(item => `<button data-outline-target="${item.id}">${item.label}</button>`).join('')}</nav>`)
             + section(this.literal('Notebook details', '手账信息'), `<dl class="context-meta"><dt>${this.text('researchNotes')}</dt><dd>${this.currentItem.answers?.length || 0}</dd><dt>${this.literal('Storage', '存储')}</dt><dd>${this.elements.heroRemote.textContent}</dd></dl>${tags.length ? `<div class="context-tags">${tags.map(tag=>`<span class="tag-button">${escapeHtml(tag)}</span>`).join('')}</div>` : ''}`);
+        this.research.outline(panel);
     }
 
     renderDetail() {
+        this.noteObserver?.disconnect();
+        this.research.progress();
+        for (const id of ['history-btn', 'source-btn']) {
+            document.getElementById(id).classList.toggle('hidden', this.viewMode === 'trash' || Boolean(this.visitorGistId));
+        }
         if (!this.visitorGistId && this.pageMode !== 'detail') {
             setRenderedHtml(this.elements.noteList, { html: '' });
             setRenderedHtml(this.elements.problemRender, { html: '' });
@@ -2438,11 +2516,12 @@ class ResearchQaApp {
             ? this.text('detailTrashSubtitle')
             : this.text('detailProblemSubtitle');
         const detailPinFeedback = String(this.pinFeedback.itemId) === String(this.currentItem.id) ? this.pinFeedback.state : '';
-        const detailTitleKey = [activeLanguage, title, this.currentItem.preamble].join('\u0001');
+        const preamble = this.research.preamble();
+        const detailTitleKey = [activeLanguage, title, preamble].join('\u0001');
         if (this.lastDetailTitleKey !== detailTitleKey) {
             this.lastDetailTitleKey = detailTitleKey;
             setRenderedHtml(this.elements.detailTitle, {
-                html: renderInlineMath(title, { preamble: this.currentItem.preamble })
+                html: renderInlineMath(title, { preamble })
             });
             typesetElement(this.elements.detailTitle);
         }
@@ -2458,13 +2537,14 @@ class ResearchQaApp {
         const problemRenderKey = [
             this.currentItem.id,
             this.currentItem.date,
-            this.currentItem.preamble,
+            preamble,
             this.currentItem.desc
         ].join('\u0001');
         if (this.lastProblemRenderKey !== problemRenderKey) {
             this.lastProblemRenderKey = problemRenderKey;
-            const problemHtml = renderDocument(this.currentItem.desc, { preamble: this.currentItem.preamble });
+            const problemHtml = renderDocument(this.currentItem.desc, { preamble });
             setRenderedHtml(this.elements.problemRender, problemHtml);
+            this.research.connect(this.elements.problemRender);
             typesetElement(this.elements.problemRender);
         }
 
@@ -2486,6 +2566,7 @@ class ResearchQaApp {
     }
 
     renderNotes() {
+        this.noteObserver?.disconnect();
         const notes = this.currentItem.answers || [];
 
         if (!notes.length) {
@@ -2496,7 +2577,7 @@ class ResearchQaApp {
                             <div class="eyebrow">${this.text('noNotesEyebrow')}</div>
                             <strong>${this.text('noNotesTitle')}</strong>
                         </div>
-                        ${this.viewMode === 'trash' ? '' : `<button class="pill-btn" id="inline-new-note-btn">${this.text('addNote')}</button>`}
+                        ${this.viewMode === 'trash' || this.visitorGistId ? '' : `<button class="pill-btn" id="inline-new-note-btn">${this.text('addNote')}</button>`}
                     </div>
                     <div class="note-excerpt">${this.text('noNotesDescription')}</div>
                 </article>
@@ -2509,57 +2590,90 @@ class ResearchQaApp {
             return;
         }
 
-        setRenderedHtml(this.elements.noteList, { html: notes.map((note) => {
+        const byId = new Map(notes.map(note => [note.id, note]));
+        if (this.scrollToNote && byId.has(this.focusNoteId)) this.expandedNotes.add(this.focusNoteId);
+        const writable = this.viewMode !== 'trash' && !this.visitorGistId;
+        const canReorder = this.canReorderNotes();
+        const tag = key => key ? `<span class="stage stage-${key}">${this.literal(...labels[key])}</span>` : '';
+        setRenderedHtml(this.elements.noteList, { html: notes.map(note => {
+            const id = escapeHtml(note.id);
             const expanded = this.expandedNotes.has(note.id);
-            const canReorder = this.canReorderNotes();
-            const dragAttrs = canReorder ? ` data-note-draggable="true"` : '';
-            const dragHandle = canReorder
-                ? `<button class="note-drag-handle" type="button" data-note-drag-handle title="Drag to reorder" aria-label="Drag to reorder">↕</button>`
-                : '';
-            const body = expanded
-                ? `<div class="rich-text" data-note-render="${note.id}"></div>`
-                : `<div class="note-excerpt rich-text" data-note-preview="${note.id}"></div>`;
-            const toggleLabel = expanded ? this.text('collapse') : this.text('expand');
-            const toolbar = this.viewMode === 'trash' || this.visitorGistId ? '' : `
-                    <button class="pill-btn soft" data-note-action="edit" data-note-id="${note.id}">${this.text('editNote')}</button>
-                    <button class="pill-btn warn" data-note-action="delete" data-note-id="${note.id}">${this.text('deleteNote')}</button>
-                `;
-
+            const parent = byId.get(note.replyTo);
+            const action = (name, label, style = 'soft') =>
+                `<button class="pill-btn ${style}" data-note-action="${name}" data-note-id="${id}">${label}</button>`;
+            const title = note.title ? `<strong class="note-title">${renderInlineMath(note.title, { preamble: this.research.preamble() })}</strong>` : '';
+            const reply = parent ? this.research.link(this.currentItem, parent, '↳ ' + noteLabel(parent), 'reply-parent').outerHTML : '';
+            const handle = canReorder ? `<button class="note-drag-handle" type="button" data-note-drag-handle title="${this.literal('Drag to reorder', '拖动排序')}" aria-label="${this.literal('Drag to reorder', '拖动排序')}">↕</button>` : '';
             return `
-                <article class="note-card" data-note-id="${note.id}"${dragAttrs}>
+                <article class="note-card" data-note-id="${id}" style="--depth:${replyDepth(note, byId)}"${canReorder ? ' data-note-draggable="true"' : ''}>
                     <div class="note-card-head">
                         <div class="note-card-meta">
-                            ${dragHandle}
-                            <time datetime="${note.date}">${formatDate(note.date)}</time>
+                            ${handle}${tag(note.category)}${tag(note.stage)}
+                            <time datetime="${escapeHtml(note.date)}">${formatDate(note.date)}</time>
                         </div>
                         <div class="note-toolbar">
-                            <button class="pill-btn soft" data-note-action="toggle" data-note-id="${note.id}">${toggleLabel}</button>
-                            <button class="pill-btn soft" data-note-action="pdf" data-note-id="${note.id}">${this.text('exportNotePdf')}</button>
-                            ${toolbar}
+                            ${action('toggle', this.text(expanded ? 'collapse' : 'expand'))}
+                            ${writable ? action('reply', this.literal('Reply', '回复')) + action('copy', this.literal('Copy link', '复制链接')) : ''}
+                            ${action('pdf', this.text('exportNotePdf'))}
+                            ${writable ? action('edit', this.text('editNote')) + action('delete', this.text('deleteNote'), 'warn') : ''}
                         </div>
                     </div>
-                    ${body}
-                </article>
-            `;
+                    ${reply}${title}
+                    <div class="${expanded ? '' : 'note-excerpt '}rich-text note-pending" data-note-${expanded ? 'render' : 'preview'}="${id}"></div>
+                </article>`;
         }).join('') });
 
-        notes.forEach((note) => {
-            const expanded = this.expandedNotes.has(note.id);
-            const container = expanded
-                ? this.elements.noteList.querySelector(`[data-note-render="${note.id}"]`)
-                : this.elements.noteList.querySelector(`[data-note-preview="${note.id}"]`);
-            if (!container) {
-                return;
-            }
+        const paint = card => {
+            const note = byId.get(card.dataset.noteId);
+            if (!note || !card.isConnected) return;
+            const body = card.querySelector('.note-pending');
+            if (body) this.paintNote(note, body);
+            const title = card.querySelector('.note-title');
+            if (title) typesetElement(title);
+        };
+        const cards = this.elements.noteList.querySelectorAll('article[data-note-id]');
+        if ('IntersectionObserver' in window) {
+            this.noteObserver = new IntersectionObserver((entries, observer) => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) continue;
+                    observer.unobserve(entry.target);
+                    paint(entry.target);
+                }
+            }, { root: document.querySelector('.main-panel'), rootMargin: '450px 0px' });
+            cards.forEach(card => this.noteObserver.observe(card));
+        } else cards.forEach(paint);
+        if (this.scrollToNote && byId.has(this.focusNoteId)) {
+            this.scrollToNote = false;
+            this.jumpToNote(this.focusNoteId);
+        }
+    }
 
-            const rendered = this.getCachedNoteRender(note, expanded);
-            setRenderedHtml(container, rendered);
+    paintNote(note, body) {
+        const rendered = this.getCachedNoteRender(note, this.expandedNotes.has(note.id));
+        body.classList.remove('note-pending');
+        if (body.renderedSource === rendered.html) return;
+        body.renderedSource = rendered.html;
+        setRenderedHtml(body, rendered);
+        this.research.connect(body);
+        typesetElement(body);
+    }
+
+    jumpToNote(id) {
+        const card = this.elements.noteList.querySelector(`article[data-note-id="${CSS.escape(id)}"]`);
+        if (!card) return;
+        if (!this.expandedNotes.has(id)) this.toggleNote(id);
+        const body = card.querySelector('.note-pending');
+        if (body) this.paintNote(this.currentItem.answers.find(note => note.id === id), body);
+        this.elements.noteList.querySelector('.note-target')?.classList.remove('note-target');
+        card.classList.add('note-target');
+        requestAnimationFrame(() => {
+            if (!card.isConnected) return;
+            card.scrollIntoView({ block: 'start', behavior: 'instant' });
         });
-        typesetElement(this.elements.noteList);
     }
 
     getCachedNoteRender(note, expanded) {
-        const preamble = this.currentItem?.preamble || '';
+        const preamble = this.research.preamble();
         const source = note.text || '';
         const mode = expanded ? 'full' : 'preview';
         const cacheKey = [
@@ -2632,6 +2746,7 @@ class ResearchQaApp {
         this.setLibraryOpen(false);
         const nextItem = normalizeItem({ id: createId('item'), title: this.text('newProblem'), desc: '', answers: [], date: new Date().toISOString(), isPinned: false });
         // Keep a new problem as a draft until the first successful save.
+        this.focusNoteId = '';
         this.currentId = nextItem.id;
         this.currentItem = clone(nextItem);
         this.currentSummary = nextItem;
@@ -2665,21 +2780,23 @@ class ResearchQaApp {
         this.editor.focus();
     }
 
-    openNoteEditor(noteId = null) {
+    openNoteEditor(noteId = null, options = {}) {
         if (!this.currentItem || this.viewMode === 'trash' || this.visitorGistId || this.sharing || this.pendingLocalCommits) {
             return;
         }
         if (this.composerState.open && !this.closeComposer()) return;
 
         const note = noteId ? this.currentItem.answers.find((entry) => entry.id === noteId) : null;
-        this.composerState = { open: true, kind: 'note', noteId };
+        this.composerState = { open: true, kind: 'note', noteId, replyTo: note?.replyTo || options.replyTo };
+        document.getElementById('note-category').value = note?.category || options.category || '';
+        document.getElementById('note-stage').value = note?.stage || options.stage || '';
         this.elements.workspace.classList.add('composer-open');
         this.elements.composer.classList.remove('hidden');
         this.setEditorView('source');
         this.refreshComposerChrome();
-        this.elements.composerTitleField.classList.add('hidden');
+        this.elements.composerTitleField.classList.remove('hidden');
         this.elements.composerPreambleField.classList.add('hidden');
-        this.elements.composerTitleInput.value = '';
+        this.elements.composerTitleInput.value = note?.title || '';
         this.editor.setValue(note ? note.text : '');
         this.scheduleComposerPreview(note ? note.text : '', true);
         this.refreshDraftStatus();
@@ -2691,6 +2808,7 @@ class ResearchQaApp {
         if (!this.composerState.open) return false;
         const note = this.currentItem?.answers?.find((entry) => entry.id === this.composerState.noteId);
         return this.editor.getValue() !== (this.composerState.kind === 'problem' ? this.currentItem?.desc || '' : note?.text || '')
+            || (this.composerState.kind === 'note' && JSON.stringify(this.research.noteFields()) !== JSON.stringify(noteFields(note || { replyTo: this.composerState.replyTo })))
             || (this.composerState.kind === 'problem' && (
                 this.elements.composerTitleInput.value !== (this.currentItem?.title || '')
                 || this.elements.composerPreambleInput.value !== (this.currentItem?.preamble || '')));
@@ -2699,6 +2817,7 @@ class ResearchQaApp {
     closeComposer({ discard = false } = {}) {
         if (this.saving && !discard) return false;
         if (!discard && this.hasUnsavedComposer() && !window.confirm(this.literal('Discard the unsaved draft?', '放弃尚未保存的草稿？'))) return false;
+        this.research.finishDraft();
         this.composerState = { open: false, kind: 'problem', noteId: null };
         this.elements.workspace.classList.remove('composer-open');
         this.elements.composer.classList.add('hidden');
@@ -2711,12 +2830,14 @@ class ResearchQaApp {
             window.clearTimeout(this.previewTimer);
         }
 
+        if (this.editorView === 'source') return;
         const renderNow = () => {
-            const preamble = this.composerState.kind === 'problem'
-                ? this.elements.composerPreambleInput.value
-                : (this.currentItem?.preamble || '');
+            if (!this.composerState.open) return;
+            const preamble = this.research.preamble(this.composerState.kind === 'problem'
+                ? this.elements.composerPreambleInput.value : undefined);
             const rendered = renderDocument(value, { preamble });
             setRenderedHtml(this.elements.composerPreview, rendered);
+            this.research.connect(this.elements.composerPreview);
             typesetElement(this.elements.composerPreview);
         };
 
@@ -2745,18 +2866,19 @@ class ResearchQaApp {
             this.currentItem.preamble = this.elements.composerPreambleInput.value.trim();
             this.currentItem.date = new Date().toISOString();
         } else {
-            const targetNote = this.currentItem.answers.find((note) => note.id === this.composerState.noteId);
-            if (targetNote) {
-                targetNote.text = body;
-                targetNote.date = new Date().toISOString();
-            } else {
-                this.currentItem.answers.push(normalizeNote({ id: createId('note'), text: body, date: new Date().toISOString() }));
-            }
+            const answers = this.currentItem.answers;
+            const index = answers.findIndex(note => note.id === this.composerState.noteId);
+            const note = normalizeNote({ ...this.research.noteFields(), id: this.composerState.noteId || createId('note'), text: body });
+            if (index !== -1) answers[index] = note;
+            else insertReply(answers, note);
             this.currentItem.date = new Date().toISOString();
         }
 
         try {
             await this.persistCurrentItem();
+            if (this.composerState.kind === 'note' && document.getElementById('note-stage').value) {
+                this.research.expansion.set(this.currentId, true);
+            }
             this.closeComposer({ discard: true });
             this.renderAll();
             this.toast(this.text('toastSaved'));
@@ -2785,6 +2907,7 @@ class ResearchQaApp {
         sortItemsInPlace(this.db.items);
 
         await this.saveDatabaseSnapshot();
+        if (this.currentId !== normalized.id || this.viewMode !== 'active') return;
         this.currentSummary = this.db.items.find((entry) => String(entry.id) === String(normalized.id));
         this.currentItem = clone(this.currentSummary);
     }
@@ -2801,9 +2924,13 @@ class ResearchQaApp {
         delete body.dataset.noteRender;
         delete body.dataset.notePreview;
         body.dataset[expanded ? 'noteRender' : 'notePreview'] = noteId;
-        setRenderedHtml(body, this.getCachedNoteRender(note, expanded));
+        this.paintNote(note, body);
         card.querySelector('[data-note-action="toggle"]').textContent = this.text(expanded ? 'collapse' : 'expand');
-        typesetElement(body);
+        if (!expanded && this.focusNoteId === noteId) {
+            this.focusNoteId = '';
+            this.syncRouteState({ replace: true });
+            card.classList.remove('note-target');
+        }
     }
 
     async deleteNote(noteId) {
@@ -2830,6 +2957,10 @@ class ResearchQaApp {
 
         try {
             await this.persistCurrentItem();
+            if (this.focusNoteId === noteId) {
+                this.focusNoteId = '';
+                this.syncRouteState({ replace: true });
+            }
             this.renderAll();
             this.toast(this.text('toastNoteMovedToTrash'));
         } catch (error) {
@@ -3084,13 +3215,14 @@ class ResearchQaApp {
 
     buildPrintableProblemDocument(item) {
         const title = escapeHtml(item.title || this.text('defaultUntitledProblem'));
-        const statementHtml = renderDocument(item.desc || '', { preamble: item.preamble });
+        const statementHtml = renderDocument(item.desc || '', { preamble: this.research.preamble(item.preamble) });
         const notes = Array.isArray(item.answers) ? item.answers : [];
         const notesHtml = notes.length
             ? notes.map((note) => `
                 <article class="print-note">
+                    ${note.title ? `<h3>${renderInlineMath(note.title, { preamble: this.research.preamble(item.preamble) })}</h3>` : ''}
                     <div class="print-note-meta">${escapeHtml(formatDate(note.date))}</div>
-                    <div class="rich-text">${renderDocument(note.text || '', { preamble: item.preamble }).html}</div>
+                    <div class="rich-text">${renderDocument(note.text || '', { preamble: this.research.preamble(item.preamble) }).html}</div>
                 </article>
             `).join('')
             : `<p class="print-empty">${escapeHtml(this.text('noNotesTitle'))}</p>`;
@@ -3244,7 +3376,7 @@ class ResearchQaApp {
     buildPrintableNoteDocument(item, note) {
         const problemTitle = escapeHtml(item.title || this.text('defaultUntitledProblem'));
         const documentTitle = escapeHtml(`${item.title || this.text('defaultUntitledProblem')} - ${this.text('researchNote')}`);
-        const noteHtml = renderDocument(note.text || '', { preamble: item.preamble });
+        const noteHtml = renderDocument(note.text || '', { preamble: this.research.preamble(item.preamble) });
 
         return `<!DOCTYPE html>
 <html lang="${this.language === 'zh' ? 'zh-CN' : 'en'}">
@@ -3341,7 +3473,7 @@ class ResearchQaApp {
             <div class="print-meta">${escapeHtml(this.text('updatedAt', { date: formatDate(note.date) }))}</div>
         </header>
         <section class="print-section">
-            <h2>${escapeHtml(this.text('researchNote'))}</h2>
+            <h2>${renderInlineMath(note.title || this.text('researchNote'), { preamble: this.research.preamble(item.preamble) })}</h2>
             <div class="rich-text">${noteHtml.html}</div>
         </section>
     </main>
@@ -3507,6 +3639,10 @@ class ResearchQaApp {
             this.configSource = getConfigSource();
             this.reflectConfig();
             this.closeConfigModal();
+            if (previousKey !== this.databaseCacheKey) {
+                this.localRevision = undefined;
+                await this.research.load();
+            }
             if (createdMainGist) {
                 this.db = createdState.database;
                 this.baseDb = clone(this.db);
@@ -3530,7 +3666,7 @@ class ResearchQaApp {
     }
 
     async importLegacyData() {
-        if (this.sharing || this.saving || this.pendingLocalCommits) return;
+        if (this.visitorGistId || this.sharing || this.saving || this.pendingLocalCommits) return;
         if (this.hasUnsavedComposer()) {
             this.toast(this.literal('Save or cancel the draft before importing.', '导入前请先保存或取消草稿。'));
             return;
@@ -3565,6 +3701,7 @@ class ResearchQaApp {
                 token: legacyConfig.token || this.config.token
             });
             const imported = normalizeDatabase(parseWorkspaceSnapshot(database));
+            await this.research.load();
             const target = await readDatabaseState(this.databaseCacheKey);
             this.baseDb = normalizeDatabase(target.database || {});
             this.db = imported;
@@ -3594,6 +3731,7 @@ class ResearchQaApp {
     }
 
     async exportBackup() {
+        if (this.visitorGistId) return;
         const stored = await readDatabaseState(this.databaseCacheKey);
         const payload = serializeWorkspaceSnapshot(stored.database || this.db, {
             exportedAt: new Date().toISOString()
@@ -3608,6 +3746,7 @@ class ResearchQaApp {
     }
 
     async importBackup(event) {
+        if (this.visitorGistId) return;
         if (this.sharing || this.saving || this.pendingLocalCommits) { event.target.value = ''; return; }
         const file = event.target.files?.[0];
         if (!file) {

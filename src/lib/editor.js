@@ -57,9 +57,9 @@ const editorTheme = EditorView.theme({
     }
 });
 
-export function createMarkdownEditor({ host, initialValue = '', placeholderText = '', onChange }) {
-    const state = EditorState.create({
-        doc: initialValue,
+export function createMarkdownEditor({ host, initialValue = '', placeholderText = '', onChange, onCursor }) {
+    const createState = doc => EditorState.create({
+        doc,
         extensions: [
             basicSetup,
             history(),
@@ -75,12 +75,13 @@ export function createMarkdownEditor({ host, initialValue = '', placeholderText 
                 if (update.docChanged && onChange) {
                     onChange(update.state.doc.toString());
                 }
+                if (update.docChanged || update.selectionSet) onCursor?.();
             })
         ]
     });
 
     const view = new EditorView({
-        state,
+        state: createState(initialValue),
         parent: host
     });
 
@@ -89,18 +90,15 @@ export function createMarkdownEditor({ host, initialValue = '', placeholderText 
             return view.state.doc.toString();
         },
         setValue(nextValue) {
-            const currentValue = view.state.doc.toString();
-            if (currentValue === nextValue) {
-                return;
-            }
-
-            view.dispatch({
-                changes: {
-                    from: 0,
-                    to: currentValue.length,
-                    insert: nextValue
-                }
-            });
+            // Each document owns its undo history.
+            view.setState(createState(nextValue));
+        },
+        insert(text) {
+            view.dispatch(view.state.replaceSelection(text));
+            view.focus();
+        },
+        cursor() {
+            return view.state.selection.main.head;
         },
         focus() {
             view.focus();

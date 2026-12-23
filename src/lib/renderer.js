@@ -9,6 +9,21 @@ const markdown = new MarkdownIt({
 
 markdown.disable(['strikethrough']);
 
+// Parse only in Markdown prose. Code spans and protected TeX stay literal.
+markdown.inline.ruler.before('link', 'notebook_reference', (state, silent) => {
+    if (state.linkLevel || !state.src.startsWith('[[', state.pos)) return false;
+    const match = /^\[\[([^\n]+?)\]\]/.exec(state.src.slice(state.pos, state.posMax));
+    if (!match) return false;
+    if (!silent) {
+        const token = state.push('notebook_reference', '', 0);
+        token.content = match[1];
+    }
+    state.pos += match[0].length;
+    return true;
+});
+markdown.renderer.rules.notebook_reference = (tokens, index) =>
+    `<span class="notebook-reference">[[${escapeHtml(tokens[index].content)}]]</span>`;
+
 const ENVIRONMENT_MAP = {
     theorem: { canonical: 'theorem', title: 'Theorem', counter: 'theorem' },
     thm: { canonical: 'theorem', title: 'Theorem', counter: 'theorem' },
@@ -228,7 +243,7 @@ function findClosingInlineDollar(source, index) {
     return -1;
 }
 
-function protectMath(source, preamble) {
+export function protectMath(source, preamble) {
     const placeholders = [];
     let output = '';
     let index = 0;
@@ -611,6 +626,19 @@ function replaceReferenceTokens(source, references) {
                 ? `<a class="latex-ref" href="#${reference.anchorId}">${reference.number}</a>`
                 : match;
         });
+}
+
+export function formulaAtCursor(source, cursor) {
+    for (let i = 0; i < source.length && i <= cursor;) {
+        const fence = matchFenceStart(source, i);
+        if (fence) { i = findFenceEnd(source, i, fence); continue; }
+        if (source[i] === '`') { i = findInlineCodeEnd(source, i); continue; }
+        const end = mathSpanEndAt(source, i);
+        if (end === -1) { i++; continue; }
+        if (cursor <= end) return source.slice(i, end);
+        i = end;
+    }
+    return '';
 }
 
 function mathSpanEndAt(source, index) {

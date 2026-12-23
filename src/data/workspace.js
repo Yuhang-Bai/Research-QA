@@ -29,8 +29,21 @@ function slugify(title, fallback = 'problem') {
     return base || fallback;
 }
 
+export const NOTE_CATEGORIES = ['proof', 'lemma', 'idea', 'counterexample', 'question'];
+export const PROGRESS_STAGES = ['solved', 'refuted', 'blocked', 'next'];
+
+export function noteFields(note) {
+    const fields = {};
+    if (toText(note.title).trim()) fields.title = note.title;
+    if (NOTE_CATEGORIES.includes(note.category)) fields.category = note.category;
+    if (PROGRESS_STAGES.includes(note.stage)) fields.stage = note.stage;
+    if (toId(note.replyTo)) fields.replyTo = toId(note.replyTo);
+    return fields;
+}
+
 function serializeNote(note = {}) {
     return {
+        ...noteFields(note),
         id: toId(note.id),
         updatedAt: toText(note.date),
         content: toText(note.text)
@@ -83,6 +96,7 @@ function serializeTrashEntry(entry = {}) {
 
 function deserializeNote(note = {}) {
     return {
+        ...noteFields(note),
         id: toId(note.id),
         text: toText(note.content),
         date: toText(note.updatedAt)
