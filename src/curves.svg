@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="640" height="100" viewBox="0 0 640 100" fill="none">
+  <defs>
+    <linearGradient id="ink">
+      <stop stop-color="#5578ab" stop-opacity="0"/>
+      <stop offset=".29" stop-color="#527fbe"/>
+      <stop offset=".67" stop-color="#48938f"/>
+      <stop offset="1" stop-color="#6b99c2" stop-opacity="0"/>
+    </linearGradient>
+    <path id="wave" d="M0 48C120 48 162 -26 278 47S472 68 508 43Q573 6 640 46"/>
+    <g id="fan">
+      <use xlink:href="#wave" transform="rotate(-6 320 50)"/>
+      <use xlink:href="#wave" transform="rotate(-4 320 50)"/>
+      <use xlink:href="#wave" transform="rotate(-2 320 50)"/>
+      <use xlink:href="#wave"/>
+      <use xlink:href="#wave" transform="rotate(2 320 50)"/>
+      <use xlink:href="#wave" transform="rotate(4 320 50)"/>
+      <use xlink:href="#wave" transform="rotate(6 320 50)"/>
+    </g>
+  </defs>
+  <g stroke="url(#ink)" stroke-width=".85">
+    <use xlink:href="#fan" transform="translate(0 -6)"/>
+    <use xlink:href="#fan" transform="translate(15 1)"/>
+    <use xlink:href="#fan" transform="translate(30 8)"/>
+  </g>
+</svg>

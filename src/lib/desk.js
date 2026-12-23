@@ -1,5 +1,5 @@
 const glyphs = {
-    page: '<path d="M5 4a1 1 0 0 1 1-1h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1zM14 3v5h5M9 12h6m-6 4h4"/>',
+    book: '<path d="M12 6C9 4 6 4 2 4v15c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2v15"/>',
     panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16M6.5 8v3"/>',
     outline: '<path d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"/>',
     pin: '<path d="m16 3 5 5-3 1-4 5-.2 4-8-8 4-.2 5-4zM10 14l-7 7"/>',
@@ -18,6 +18,54 @@ const glyphs = {
 
 export function icon(name) {
     return `<svg class="desk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyphs[name]}</svg>`;
+}
+
+// Reuse the same geometry in the directory and the reader, even after a rename.
+const figures = [
+    '<circle cx="10" cy="12" r="7"/><circle cx="14" cy="12" r="7"/>',
+    '<path d="M12 2 22 19H2zM12 2v11m-10 6 10-6 10 6"/>',
+    '<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>',
+    '<path d="M2 12Q7-6 12 12t10 0M2 12q5 18 10 0t10 0"/>',
+    '<rect x="5" y="5" width="14" height="14"/><path d="m12 2 10 10-10 10L2 12z"/>',
+    '<circle cx="12" cy="12" r="9"/><path d="m3 12 9-9 9 9-9 9zM3 12h18"/>',
+    '<ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(45 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-45 12 12)"/>',
+    '<path d="M3 16 8 4h12l-5 12zM3 16l3 4h12l3-4-1-12m-5 12 3 4"/>'
+];
+
+export function problemEmblem(id) {
+    let seed = 0;
+    for (const ch of String(id)) seed = (Math.imul(seed, 31) + ch.codePointAt(0)) >>> 0;
+    const tone = (seed + Math.floor(seed / figures.length)) % 5;
+    return `<svg class="figure tone-${tone}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${figures[seed % figures.length]}</svg>`;
+}
+
+function setupReadingOptions(menu) {
+    const root = document.documentElement;
+    for (const setting of ['paper', 'scale']) {
+        const key = 'rq_ui_' + setting;
+        const buttons = [...menu.querySelectorAll(`[data-${setting}]`)];
+        function select(button) {
+            root.dataset[setting] = button.dataset[setting];
+            for (const option of buttons) option.setAttribute('aria-pressed', String(option === button));
+        }
+        try {
+            const saved = localStorage.getItem(key);
+            const selected = buttons.find(button => button.dataset[setting] === saved);
+            if (selected) select(selected);
+        } catch { /* Keep the page defaults if storage is disabled. */ }
+        for (const button of buttons) {
+            button.onclick = () => {
+                select(button);
+                try { localStorage.setItem(key, root.dataset[setting]); } catch { /* Session only. */ }
+            };
+        }
+    }
+    menu.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !menu.open) return;
+        event.stopPropagation();
+        menu.open = false;
+        menu.querySelector('summary').focus();
+    });
 }
 
 export function sortDirectory(items, order, language) {
@@ -47,6 +95,7 @@ export function shortDate(date) {
 
 export function setupDesk(app) {
     const byId = id => document.getElementById(id);
+    setupReadingOptions(byId('reading-options'));
     byId('library-toggle-btn').innerHTML = icon('panel');
     byId('context-toggle-btn').innerHTML = icon('outline');
     byId('filters-label').insertAdjacentHTML('beforebegin', icon('filter'));
@@ -75,7 +124,7 @@ export function setupDesk(app) {
     document.addEventListener('click', event => {
         // Selecting a filter replaces its buttons before the event reaches document.
         const path = event.composedPath();
-        for (const menu of document.querySelectorAll('.workspace-menu[open], .item-menu[open], .directory-filters[open]')) {
+        for (const menu of document.querySelectorAll('.workspace-menu[open], .item-menu[open], .directory-filters[open], .reading-options[open]')) {
             if (!path.includes(menu)) menu.open = false;
         }
     });
@@ -93,6 +142,21 @@ export function setupDesk(app) {
 
 export function translateDesk(app) {
     const t = (en, zh) => app.literal(en, zh);
+    const reading = document.getElementById('reading-options');
+    const label = t('Reading preferences', '阅读设置');
+    reading.querySelector('summary').title = label;
+    reading.querySelector('summary').setAttribute('aria-label', label);
+    document.getElementById('paper-label').textContent = t('Paper', '底色');
+    document.getElementById('scale-label').textContent = t('Text size', '字号');
+    const preferences = {
+        white: ['White', '纸白'], warm: ['Warm', '暖纸'],
+        small: ['Small', '小'], medium: ['Default', '标准'], large: ['Large', '大']
+    };
+    for (const button of reading.querySelectorAll('button')) {
+        button.textContent = t(...preferences[button.dataset.paper || button.dataset.scale]);
+    }
+    app.elements.activeViewButton.insertAdjacentHTML('afterbegin', icon('book'));
+    app.elements.trashViewButton.insertAdjacentHTML('afterbegin', icon('delete'));
     const order = document.getElementById('library-order');
     order.setAttribute('aria-label', t('Sort problems', '问题排序'));
     const options = { manual: ['Manual', '手动排序'], recent: ['Recent', '最近更新'],

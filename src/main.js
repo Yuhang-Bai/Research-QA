@@ -14,7 +14,7 @@ import { acknowledgeSync, commitDatabase, getValue, readDatabaseState, replaceFr
 import { createMainDatabase, createSharedItem, fetchMainDatabase, fetchSharedItem, saveMainDatabase, saveSharedItem } from './data/gist.js';
 import { noteFields, parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './data/workspace.js';
 import { sameValue } from './data/merge.js';
-import { icon, latestMarker, setupDesk, shortDate, sortDirectory, translateDesk } from './lib/desk.js';
+import { icon, latestMarker, problemEmblem, setupDesk, shortDate, sortDirectory, translateDesk } from './lib/desk.js';
 import { ResearchTools } from './lib/research-tools.js';
 import { ProblemDrafting } from './lib/problem-drafting.js';
 import { labels, insertReply, matchingNotes, noteLabel, replyDepth } from './lib/research.js';
@@ -1014,6 +1014,17 @@ class ResearchQaApp {
 
         this.elements.list.addEventListener('click', (event) => {
             if (event.target.closest('[data-research-link]')) return;
+            if (event.target.closest('[data-reset-search]')) {
+                this.libraryFilter = 'all';
+                this.libraryTag = '';
+                this.listLimit = 100;
+                this.elements.searchInput.value = '';
+                this.renderList();
+                this.elements.searchInput.focus();
+                return;
+            }
+            if (event.target.closest('[data-start-problem]')) return this.elements.createItemButton.click();
+            if (event.target.closest('[data-start-sync]')) return this.elements.configButton.click();
             if (event.target.closest('[data-load-more]')) {
                 this.listLimit += 100;
                 this.renderList();
@@ -2345,10 +2356,20 @@ class ResearchQaApp {
 
         if (!items.length) {
             const filtered = Boolean(term || (this.viewMode === 'active' && (this.libraryFilter !== 'all' || this.libraryTag)));
+            const heading = filtered ? this.text('noMatch') : trash ? this.literal('Trash is empty', '回收站为空') : this.text('noProblems');
+            const hint = filtered ? this.literal('Try another search or change the filters.', '试试别的关键词，或清除当前筛选。')
+                : trash ? this.literal('Deleted problems and notes will appear here.', '删除的问题和笔记会显示在这里。')
+                : this.literal('Start with a question, a conjecture or a few lines of LaTeX.', '从一个问题、一条猜想或几行 LaTeX 开始。');
+            const actions = filtered
+                ? `<button type="button" class="secondary-btn" data-reset-search>${this.literal('Clear search and filters', '清除搜索与筛选')}</button>`
+                : trash ? '' : `<button type="button" class="primary-btn" data-start-problem>${this.literal('Write the first problem', '写下第一个问题')}</button>
+                    <button type="button" class="secondary-btn" data-start-sync>${this.text('configureSync')}</button>`;
             const emptyHtml = `
                 <div class="sidebar-panel directory-empty">
-                    <div class="eyebrow">${filtered ? this.text('noMatch') : this.viewMode === 'trash' ? this.literal('Trash is empty', '回收站为空') : this.text('noProblems')}</div>
-                    <p class="modal-note">${filtered ? this.literal('No results. Try another search or change the filters.', '没有匹配结果，请尝试其他关键词或调整筛选。') : this.viewMode === 'trash' ? this.literal('Deleted problems and notes will appear here.', '删除的问题和笔记会显示在这里。') : this.literal('Create a new problem to start your directory.', '新建一个问题，开始整理你的问题目录。')}</p>
+                    <div class="empty-symbol">${icon(filtered ? 'search' : trash ? 'delete' : 'book')}</div>
+                    <div class="eyebrow">${heading}</div>
+                    <p class="modal-note">${hint}</p>
+                    <div class="directory-start">${actions}</div>
                 </div>
             `;
             if (this.lastListHtml === emptyHtml) {
@@ -2427,7 +2448,7 @@ class ResearchQaApp {
         const math = title.includes('$') || title.includes('\\(') || title.includes('\\[');
         return `<article class="problem-row ${active ? 'active' : ''} ${archived ? 'trash' : ''} ${entry.isPinned && !archived ? 'row-pinned' : ''}" data-item-id="${id}"${draggable}>
             <a class="problem-row-link" href="${url}" title="${escapeHtml(title)}" ${active ? 'aria-current="page"' : ''}>
-                <span class="problem-icon" aria-hidden="true">${icon(entry.isPinned && !archived ? 'pin' : 'page')}</span>
+                <span class="problem-icon" aria-hidden="true">${problemEmblem(entry.id)}</span>
                 <span class="problem-row-text"><h3${math ? ' data-title-math' : ''}>${math ? renderInlineMath(title, { preamble }) : escapeHtml(title)}</h3>${badge ? `<span class="row-secondary">${badge}</span>` : ''}</span>
             </a>
             <span class="row-marker">${progress}</span>
@@ -2509,6 +2530,7 @@ class ResearchQaApp {
 
         this.elements.emptyState.classList.add('hidden');
         this.elements.detailView.classList.remove('hidden');
+        document.getElementById('problem-emblem').innerHTML = problemEmblem(this.currentItem.id);
 
         if (this.viewMode === 'trash' && this.currentSummary?.type === 'note') {
             this.lastDetailTitleKey = '';

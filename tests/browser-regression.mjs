@@ -998,7 +998,9 @@ test('home search, filters, batches and scroll survive selection and return navi
 test('empty home supports new, cancel and save, and distinguishes empty filters and trash', async t => {
     const c = await context(t); await seed(c, []); const p = await open(c);
     assert.ok((await p.locator('.directory-empty').textContent()).includes('No problems yet'));
-    await p.locator('#create-item-btn').click(); assert.equal(await p.locator('#composer').isVisible(), true);
+    await p.locator('[data-start-sync]').click();
+    await p.locator('#cancel-config-btn').click();
+    await p.locator('[data-start-problem]').click(); assert.equal(await p.locator('#composer').isVisible(), true);
     await p.locator('#cancel-composer-btn').click(); await clickAction(p, '#back-home-btn');
     assert.equal((await read(p)).items.length, 0);
     await p.locator('[data-view-mode="trash"]').click();
@@ -1011,6 +1013,9 @@ test('empty home supports new, cancel and save, and distinguishes empty filters 
     await p.locator('#library-filter-panel > summary').click(); await p.locator('[data-library-filter="pinned"]').click();
     assert.ok((await p.locator('.directory-empty').textContent()).includes('No Match'));
     assert.ok(!(await p.locator('.directory-empty').textContent()).includes('No problems yet'));
+    await p.keyboard.press('Escape');
+    await p.locator('[data-reset-search]').click();
+    assert.equal(await p.locator('.problem-row').count(), 1);
     assert.equal((await read(p)).items.length, 1);
 });
 
@@ -1493,4 +1498,54 @@ test('desk inline formula wraps the selection as one undoable edit', async t => 
     assert.equal(await source.innerText(), '$x+y$');
     await p.keyboard.press('Control+z');
     assert.equal(await source.innerText(), 'x+y');
+});
+
+test('reading preferences stay local and keep the title aligned and the draft intact', async t => {
+    const c = await context(t);
+    await seed(c, researchFixture());
+    const p = await open(c);
+    const menu = p.locator('#reading-options');
+    const toggle = menu.locator('summary');
+    const before = await read(p);
+    const titleSize = () => row(p, 'a').locator('h3').evaluate(h => parseFloat(getComputedStyle(h).fontSize));
+    const standard = await titleSize();
+    await toggle.click();
+    await menu.locator('[data-scale="small"]').click();
+    assert.ok(await titleSize() < standard);
+    await menu.locator('[data-paper="warm"]').click();
+    await menu.locator('[data-scale="large"]').click();
+    assert.ok(await titleSize() > standard);
+    await p.keyboard.press('Escape');
+    assert.equal(await menu.evaluate(details => details.open), false);
+    await p.reload();
+    await row(p, 'a').waitFor();
+    assert.equal(await menu.locator('[data-paper="warm"]').getAttribute('aria-pressed'), 'true');
+    assert.ok(await titleSize() > standard);
+    await p.locator('#language-btn').click();
+    assert.equal(await menu.locator('[data-scale="large"]').textContent(), '大');
+    await selectRow(p, 'a');
+    await p.locator('[data-note-preview="n1"]:not(.note-pending)').waitFor();
+    const mark = p.locator('#problem-emblem');
+    assert.equal(await mark.innerHTML(), await row(p, 'a').locator('.problem-icon').innerHTML());
+    await directoryScreenshot(p, 'paper-warm');
+    for (const width of [1440, 390, 320]) {
+        await p.setViewportSize({ width, height: width === 1440 ? 920 : 720 });
+        const symbol = await mark.boundingBox(), title = await p.locator('#detail-title').boundingBox();
+        assert.ok(title.x - symbol.x - symbol.width <= 14 && Math.abs(title.y - symbol.y) < 4);
+        await toggle.click();
+        const panel = await menu.locator('.reading-popover').boundingBox();
+        assert.ok(panel.x >= 0 && panel.x + panel.width <= width + 1, JSON.stringify(panel));
+        if (width === 390) await directoryScreenshot(p, 'paper-controls');
+        await p.keyboard.press('Escape');
+        await assertNoHorizontalOverflow(p);
+    }
+    await p.locator('#edit-problem-btn').click();
+    await p.locator('.cm-content').fill('Unsaved text');
+    await toggle.click();
+    await menu.locator('[data-paper="white"]').click();
+    await menu.locator('[data-scale="medium"]').click();
+    await p.keyboard.press('Escape');
+    assert.equal(await p.locator('.cm-content').innerText(), 'Unsaved text');
+    assert.deepEqual(await read(p), before);
+    assert.equal(await read(p, dbKey + ':dirty'), false);
 });
