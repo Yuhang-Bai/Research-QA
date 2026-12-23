@@ -28,8 +28,8 @@
         };
     </script>
     <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
-  <script type="module" crossorigin src="./assets/index-CVHFR2qK.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-D1-qbiLR.css">
+  <script type="module" crossorigin src="./assets/index-Batn62J4.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DyXYrgUg.css">
 </head>
 <body>
     <div class="modal hidden auth-screen" id="auth-screen">
@@ -61,7 +61,10 @@
         <header class="topbar">
             <div class="topbar-brand">
                 <button class="icon-btn mobile-menu" id="library-toggle-btn" aria-label="Toggle problem library" aria-controls="library-sidebar" aria-expanded="true">☰</button>
-                <div class="brand-mark" aria-hidden="true">◈</div>
+                <svg class="brand-mark" aria-hidden="true" viewBox="0 0 32 32" fill="none">
+                    <path d="M5 22 12 5l15 6-6 16L5 22 27 11M12 5l9 22" stroke="currentColor" stroke-width="1.6"/>
+                    <g fill="currentColor"><circle cx="5" cy="22" r="3"/><circle cx="12" cy="5" r="3"/><circle cx="27" cy="11" r="3"/><circle cx="21" cy="27" r="3"/></g>
+                </svg>
                 <div>
                     <div class="eyebrow">Mathematical Problem Ledger</div>
                     <h1>Research-QA</h1>
@@ -69,6 +72,7 @@
             </div>
             <div class="topbar-right">
                 <span class="save-indicator" id="workspace-save-status" role="status" aria-live="polite"></span>
+                <button id="language-btn" type="button" class="language-switch"></button>
                 <details class="workspace-menu" id="workspace-menu"><summary id="workspace-menu-label">Workspace</summary>
                 <div class="topbar-actions">
                 <button class="top-btn ghost hidden" id="back-home-btn">Back to problems</button>
@@ -96,7 +100,7 @@
                 </div>
                 <div class="library-controls">
                     <div class="sidebar-panel search-panel">
-                        <label class="search-shell"><span>Search</span><input type="search" id="search-input" placeholder="Search problems…"></label>
+                        <label class="search-shell"><span>Search</span><input type="search" id="search-input" placeholder="Search problems…" aria-keyshortcuts="/"><kbd aria-hidden="true">/</kbd></label>
                         <button class="primary-btn" id="create-item-btn">New problem</button>
                     </div>
                     <div class="sidebar-panel accent-panel">
@@ -114,6 +118,14 @@
                             <section class="sidebar-panel tag-panel"><h2 id="tags-label">Tags</h2><div id="library-tags"></div></section>
                         </div>
                     </details>
+                    <label class="order-control">
+                        <select id="library-order" aria-label="Sort problems">
+                            <option value="manual">Manual order</option>
+                            <option value="recent">Last updated</option>
+                            <option value="notes">Most notes</option>
+                            <option value="title">Title A-Z</option>
+                        </select>
+                    </label>
                 </div>
                 <div class="sidebar-scroll" id="problem-list"></div>
                 <div class="directory-resizer" id="directory-resizer" role="separator" tabindex="0" aria-label="Resize problem library" aria-orientation="vertical" aria-valuemin="280" aria-valuemax="520" aria-valuenow="340"></div>
@@ -189,6 +201,8 @@
                                 <div class="section-kicker">Notes Timeline</div>
                                 <h3>Research Notes</h3>
                             </div>
+                            <span id="reading-note-count"></span>
+                            <button type="button" id="toggle-all-notes" class="pill-btn"></button>
                             <button class="pill-btn" id="new-note-btn">Add note</button>
                         </div>
                         <div class="note-list" id="note-list"></div>
@@ -222,6 +236,11 @@
                     <button type="button" data-editor-view="source" aria-pressed="true">Edit</button>
                     <button type="button" data-editor-view="preview" aria-pressed="false">Preview</button>
                     <button type="button" data-editor-view="split" aria-pressed="false">Split view</button>
+                    <div id="math-tools" role="group" aria-label="Insert math">
+                        <button type="button" data-math="inline">$x$</button>
+                        <button type="button" data-math="display">$$</button>
+                        <button type="button" data-math="align">align</button>
+                    </div>
                     <button type="button" id="insert-link-btn">[[ Link ]]</button>
                     <button type="button" id="ai-draft-btn" aria-haspopup="dialog" aria-controls="ai-draft-dialog">AI draft</button>
                 </div>

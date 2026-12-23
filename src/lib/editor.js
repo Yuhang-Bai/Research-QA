@@ -104,6 +104,24 @@ export function createMarkdownEditor({ host, initialValue = '', placeholderText 
             view.dispatch(view.state.replaceSelection(text));
             view.focus();
         },
+        wrapMath(kind) {
+            const delimiters = {
+                inline: ['$', '$'],
+                display: ['$$\n', '\n$$'],
+                align: ['\\begin{align*}\n', '\n\\end{align*}']
+            };
+            const [left, right] = delimiters[kind];
+            const { from, to } = view.state.selection.main;
+            const prefix = kind !== 'inline' && from > view.state.doc.lineAt(from).from ? '\n' : '';
+            const suffix = kind !== 'inline' && to < view.state.doc.lineAt(to).to ? '\n' : '';
+            const start = from + prefix.length + left.length;
+            view.dispatch({
+                changes: { from, to, insert: prefix + left + view.state.sliceDoc(from, to) + right + suffix },
+                selection: { anchor: start, head: start + to - from },
+                scrollIntoView: true
+            });
+            view.focus();
+        },
         cursor() {
             return view.state.selection.main.head;
         },

@@ -14,6 +14,7 @@ import { acknowledgeSync, commitDatabase, getValue, readDatabaseState, replaceFr
 import { createMainDatabase, createSharedItem, fetchMainDatabase, fetchSharedItem, saveMainDatabase, saveSharedItem } from './data/gist.js';
 import { noteFields, parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './data/workspace.js';
 import { sameValue } from './data/merge.js';
+import { icon, latestMarker, setupDesk, shortDate, sortDirectory, translateDesk } from './lib/desk.js';
 import { ResearchTools } from './lib/research-tools.js';
 import { ProblemDrafting } from './lib/problem-drafting.js';
 import { labels, insertReply, matchingNotes, noteLabel, replyDepth } from './lib/research.js';
@@ -533,6 +534,7 @@ class ResearchQaApp {
         this.saving = false;
         this.sharing = false;
         this.pendingLocalCommits = 0;
+        this.directoryOrder = 'manual';
         this.tagCache = new WeakMap();
         this.syncJobs = new Map();
         this.remoteDbVersion = '';
@@ -547,11 +549,6 @@ class ResearchQaApp {
         this.currentSource = 'local';
         this.selectionToken = 0;
         this.expandedNotes = new Set();
-        this.pinFeedback = {
-            itemId: null,
-            state: ''
-        };
-        this.pinFeedbackTimer = null;
         this.dragState = {
             itemId: null,
             pinGroup: '',
@@ -736,14 +733,7 @@ class ResearchQaApp {
     }
 
     ensureUtilityButtons() {
-        if (!document.getElementById('language-btn')) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.id = 'language-btn';
-            button.className = 'top-btn';
-            button.addEventListener('click', () => this.toggleLanguage());
-            this.elements.topbarActions.insertBefore(button, this.elements.configButton);
-        }
+        document.getElementById('language-btn').addEventListener('click', () => this.toggleLanguage());
 
         if (!document.getElementById('import-legacy-btn')) {
             const button = document.createElement('button');
@@ -826,12 +816,13 @@ class ResearchQaApp {
         this.elements.authUnlockButton.textContent = this.literal('Unlock', '解锁');
 
         if (this.elements.languageButton) {
-            this.elements.languageButton.textContent = this.language === 'zh' ? 'EN' : 'ZH';
+            this.elements.languageButton.textContent = this.language === 'zh' ? 'EN' : '中文';
         }
 
         this.applyNotebookLanguage();
         this.research.translate();
         this.drafting.translate();
+        translateDesk(this);
         this.updateLegacyImportButton();
         this.updateDisableLockButton();
         this.refreshComposerChrome();
@@ -936,6 +927,7 @@ class ResearchQaApp {
     bindEvents() {
         this.research.bind();
         this.drafting.bind();
+        setupDesk(this);
         document.addEventListener('click', event => {
             const action = event.target.closest('.topbar-actions button, .item-menu-content button');
             if (action) action.closest('details').open = false;
@@ -1727,26 +1719,14 @@ class ResearchQaApp {
         }, 80);
     }
 
-    queuePinFeedback(itemId, state) {
-        if (this.pinFeedbackTimer) {
-            window.clearTimeout(this.pinFeedbackTimer);
-        }
-
-        this.pinFeedback = {
-            itemId: String(itemId),
-            state
-        };
-        this.pinFeedbackTimer = window.setTimeout(() => {
-            this.pinFeedback = {
-                itemId: null,
-                state: ''
-            };
-            this.refreshVisiblePanels();
-        }, 720);
+    renderPinButton() {
+        const pinned = this.currentItem.isPinned;
+        this.elements.pinItemButton.textContent = this.text(pinned ? 'unpin' : 'pin');
+        this.elements.pinItemButton.classList.toggle('pin-active', pinned);
     }
 
     canReorderList(term = '') {
-        return !this.visitorGistId && this.viewMode === 'active' && !String(term).trim() && this.libraryFilter === 'all' && !this.libraryTag && !this.composerState.open;
+        return this.directoryOrder === 'manual' && !this.visitorGistId && this.viewMode === 'active' && !String(term).trim() && this.libraryFilter === 'all' && !this.libraryTag && !this.composerState.open;
     }
 
     isRowDraggable(row) {
@@ -2356,6 +2336,9 @@ class ResearchQaApp {
             if (hits.length && this.viewMode === 'active') matches.set(entry, hits);
             return hits.length > 0 || [entry.title, entry.desc].join(' ').toLowerCase().includes(term);
         });
+        const trash = this.viewMode === 'trash';
+        document.getElementById('library-order').disabled = trash;
+        if (!trash) sortDirectory(items, this.directoryOrder, this.language);
         const results = document.getElementById('directory-results');
         results.textContent = `${items.length} / ${collection.length}`;
         results.setAttribute('aria-label', this.literal(`${items.length} of ${collection.length} results`, `${items.length} / ${collection.length} 项结果`));
@@ -2379,6 +2362,13 @@ class ResearchQaApp {
         }
 
         const listHtml = `
+            <div class="directory-columns">
+                <span>${trash ? this.text('viewTrash') : this.literal('Problem', '问题标题')}</span>
+                <span>${trash ? '' : this.literal('Latest marker', '最新标记')}</span>
+                <span>${this.literal('Notes', '笔记')}</span>
+                <span>${trash ? this.literal('Deleted', '删除时间') : this.literal('Updated', '最近更新')}</span>
+                <span></span>
+            </div>
             <div class="list-card">
                 ${items.slice(0, this.listLimit).map((entry) => this.renderListRow(entry, { matches: matches.get(entry), reorderEnabled: reorderEnabled && items.length <= this.listLimit })).join('')}
             </div>
@@ -2390,6 +2380,7 @@ class ResearchQaApp {
         this.lastListHtml = listHtml;
         const scrollTop = this.elements.list.scrollTop;
         setRenderedHtml(this.elements.list, { html: listHtml });
+        this.renderDirectoryMath();
         this.elements.list.scrollTop = scrollTop;
     }
 
@@ -2402,7 +2393,8 @@ class ResearchQaApp {
     }
 
     renderLibraryFilters(collection) {
-        const filters = [ ['all', this.literal('All problems', '全部问题')], ['pinned', this.text('pinnedBadge')], ['notes', this.literal('With notes', '有研究记录')], ['shared', this.text('sharedBadge')] ];
+        const filters = [ ['all', this.literal('All problems', '全部问题')], ['pinned', this.text('pinnedBadge')], ['notes', this.literal('With notes', '有研究记录')], ['shared', this.text('sharedBadge')],
+            ['blocked', this.literal(...labels.blocked)], ['next', this.literal(...labels.next)] ];
         document.getElementById('library-filters').innerHTML = this.viewMode === 'trash' ? '' : filters.map(([key, label]) => `<button type="button" data-library-filter="${key}" aria-pressed="${key === this.libraryFilter}"><span class="filter-dot ${key}"></span>${label}<span>${collection.filter(item => matchesLibraryFilter(item, key)).length}</span></button>`).join('');
         const tags = [...new Set(collection.flatMap(item => this.getItemTags(item)))].sort((a, b) => a.localeCompare(b)).slice(0, 40);
         document.getElementById('active-filter-label').textContent = this.viewMode === 'active'
@@ -2412,19 +2404,59 @@ class ResearchQaApp {
 
     renderListRow(entry, options = {}) {
         const active = String(entry.id) === String(this.currentId);
-        const title = entry.type === 'note' ? this.text('archivedNoteTitle', { title: entry.parentTitle }) : (entry.title || this.text('defaultUntitledProblem'));
+        const archived = this.viewMode === 'trash';
+        const title = entry.type === 'note' ? entry.data.title || this.text('archivedNoteTitle', { title: entry.parentTitle })
+            : entry.title || this.text('defaultUntitledProblem');
+        const preamble = this.research.preamble(entry.type === 'note' ? entry.parentPreamble : entry.preamble);
         const noteCount = entry.answers?.length || 0;
-        const secondary = entry.type === 'note' ? this.text('archivedNote') : [noteCount ? this.text('notesCount', { count: noteCount }) : '', entry.shareId ? this.text('sharedBadge') : ''].filter(Boolean).join(' · ');
-        const url = escapeHtml(this.buildRouteUrl({ pageMode: 'detail', viewMode: this.viewMode, itemId: entry.id }).toString());
+        const marker = archived ? null : latestMarker(entry.answers);
         const id = escapeHtml(entry.id);
+        const url = escapeHtml(this.buildRouteUrl({ pageMode: 'detail', viewMode: this.viewMode, itemId: entry.id }).toString());
         const draggable = options.reorderEnabled ? ` draggable="true" data-draggable="true" data-pin-group="${entry.isPinned ? 'pinned' : 'regular'}"` : '';
         const hits = options.matches?.map(note =>
             this.research.link(entry, note, '↳ ' + noteLabel(note), 'note-result').outerHTML).join('');
-        return `<article class="problem-row ${active ? 'active' : ''} ${this.viewMode === 'trash' ? 'trash' : ''}" data-item-id="${id}"${draggable}>
-            <a class="problem-row-link" href="${url}" title="${escapeHtml(title)}" ${active ? 'aria-current="page"' : ''}><span class="problem-icon" aria-hidden="true">${entry.isPinned ? '⌖' : '▤'}</span><span class="problem-row-text"><h3>${escapeHtml(title)}</h3>${secondary ? `<span class="row-secondary">${escapeHtml(secondary)}</span>` : ''}</span></a>
-            <div class="problem-row-actions"><button type="button" class="row-icon-btn" data-list-action="open-tab" data-item-id="${id}" aria-label="${this.literal('Open in new tab', '在新标签页打开')}" title="${this.literal('Open in new tab', '在新标签页打开')}">↗</button>${this.viewMode === 'active' ? `<button type="button" class="row-icon-btn ${entry.isPinned ? 'is-active' : ''}" data-list-action="pin" data-item-id="${id}" aria-label="${entry.isPinned ? this.text('unpin') : this.text('pin')}" title="${entry.isPinned ? this.text('unpin') : this.text('pin')}">⌖</button>` : ''}</div>
+        const action = (key, label, glyph) => `<button type="button" class="row-icon-btn${key === 'pin' && entry.isPinned ? ' is-active' : ''}" data-list-action="${key}" data-item-id="${id}" aria-label="${label}" title="${label}">${icon(glyph)}</button>`;
+        const date = archived ? entry.deletedAt : entry.date;
+        const badge = entry.type === 'note' ? this.text('archivedNote') : entry.shareId ? this.text('sharedBadge') : '';
+        let progress = '';
+        if (marker) {
+            const link = this.research.link(entry, marker, this.literal(...labels[marker.stage]), 'stage stage-' + marker.stage);
+            link.title = this.literal('Latest marked note: ', '最新标记的笔记：') + noteLabel(marker);
+            progress = link.outerHTML;
+        }
+        const math = title.includes('$') || title.includes('\\(') || title.includes('\\[');
+        return `<article class="problem-row ${active ? 'active' : ''} ${archived ? 'trash' : ''} ${entry.isPinned && !archived ? 'row-pinned' : ''}" data-item-id="${id}"${draggable}>
+            <a class="problem-row-link" href="${url}" title="${escapeHtml(title)}" ${active ? 'aria-current="page"' : ''}>
+                <span class="problem-icon" aria-hidden="true">${icon(entry.isPinned && !archived ? 'pin' : 'page')}</span>
+                <span class="problem-row-text"><h3${math ? ' data-title-math' : ''}>${math ? renderInlineMath(title, { preamble }) : escapeHtml(title)}</h3>${badge ? `<span class="row-secondary">${badge}</span>` : ''}</span>
+            </a>
+            <span class="row-marker">${progress}</span>
+            <span class="row-count" title="${this.text('researchNotes')}">${icon('notes')}${noteCount}</span>
+            <time class="row-date" title="${formatDate(date)}">${shortDate(date)}</time>
+            <div class="problem-row-actions">
+                ${!archived ? action('pin', entry.isPinned ? this.text('unpin') : this.text('pin'), 'pin') : ''}
+                ${action('open-tab', this.literal('Open in new tab', '在新标签页打开'), 'open')}
+            </div>
             ${hits ? `<div class="note-results">${hits}</div>` : ''}
         </article>`;
+    }
+
+    renderDirectoryMath() {
+        this.titleObserver?.disconnect();
+        const titles = this.elements.list.querySelectorAll('[data-title-math]');
+        if (!titles.length) return;
+        if (!('IntersectionObserver' in window)) {
+            typesetElement(this.elements.list);
+            return;
+        }
+        this.titleObserver = new IntersectionObserver((entries, observer) => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                observer.unobserve(entry.target);
+                typesetElement(entry.target);
+            }
+        }, { root: this.elements.list, rootMargin: '180px' });
+        titles.forEach(title => this.titleObserver.observe(title));
     }
 
     renderContext() {
@@ -2449,6 +2481,9 @@ class ResearchQaApp {
 
     renderDetail() {
         this.noteObserver?.disconnect();
+        document.title = this.currentItem?.title && !this.visitorGistId ? this.currentItem.title + ' · Research QA' : this.text('documentTitle');
+        document.getElementById('toggle-all-notes').hidden = true;
+        document.getElementById('reading-note-count').textContent = '';
         this.research.progress();
         for (const id of ['history-btn', 'source-btn']) {
             document.getElementById(id).classList.toggle('hidden', this.viewMode === 'trash' || Boolean(this.visitorGistId));
@@ -2524,7 +2559,6 @@ class ResearchQaApp {
         const subtitle = this.viewMode === 'trash'
             ? this.text('detailTrashSubtitle')
             : this.text('detailProblemSubtitle');
-        const detailPinFeedback = String(this.pinFeedback.itemId) === String(this.currentItem.id) ? this.pinFeedback.state : '';
         const preamble = this.research.preamble();
         const detailTitleKey = [activeLanguage, title, preamble].join('\u0001');
         if (this.lastDetailTitleKey !== detailTitleKey) {
@@ -2558,11 +2592,7 @@ class ResearchQaApp {
         }
 
         this.renderNotes();
-        this.elements.pinItemButton.textContent = this.currentItem.isPinned ? this.text('unpin') : this.text('pin');
-        this.elements.pinItemButton.classList.toggle('pin-active', this.currentItem.isPinned);
-        this.elements.pinItemButton.classList.toggle('pin-feedback', Boolean(detailPinFeedback));
-        this.elements.pinItemButton.classList.toggle('pin-added', detailPinFeedback === 'pinned');
-        this.elements.pinItemButton.classList.toggle('pin-removed', detailPinFeedback === 'unpinned');
+        this.renderPinButton();
         this.elements.newNoteButton.disabled = this.viewMode === 'trash' || Boolean(this.visitorGistId);
         this.elements.editProblemButton.disabled = this.viewMode === 'trash' || Boolean(this.visitorGistId);
         this.elements.pinItemButton.disabled = this.viewMode === 'trash' || Boolean(this.visitorGistId);
@@ -2574,11 +2604,21 @@ class ResearchQaApp {
         this.elements.deleteItemButton.textContent = this.text('delete');
     }
 
+    updateNoteControls() {
+        const notes = this.currentItem?.answers || [];
+        const all = document.getElementById('toggle-all-notes');
+        all.hidden = notes.length < 2;
+        all.textContent = notes.every(note => this.expandedNotes.has(note.id))
+            ? this.literal('Collapse all', '全部收起') : this.literal('Expand all', '全部展开');
+        document.getElementById('reading-note-count').textContent = notes.length || '';
+    }
+
     renderNotes() {
         this.noteObserver?.disconnect();
         const notes = this.currentItem.answers || [];
 
         if (!notes.length) {
+            this.updateNoteControls();
             setRenderedHtml(this.elements.noteList, { html: `
                 <article class="note-card note-empty">
                     <div class="note-card-head">
@@ -2603,16 +2643,17 @@ class ResearchQaApp {
         if (this.scrollToNote && byId.has(this.focusNoteId)) this.expandedNotes.add(this.focusNoteId);
         const writable = this.viewMode !== 'trash' && !this.visitorGistId;
         const canReorder = this.canReorderNotes();
+        this.updateNoteControls();
         const tag = key => key ? `<span class="stage stage-${key}">${this.literal(...labels[key])}</span>` : '';
         setRenderedHtml(this.elements.noteList, { html: notes.map(note => {
             const id = escapeHtml(note.id);
             const expanded = this.expandedNotes.has(note.id);
             const parent = byId.get(note.replyTo);
             const action = (name, label, style = 'soft') =>
-                `<button class="pill-btn ${style}" data-note-action="${name}" data-note-id="${id}">${label}</button>`;
+                `<button class="pill-btn ${style}" data-note-action="${name}" data-note-id="${id}" title="${label}" aria-label="${label}" ${name === 'toggle' ? `aria-expanded="${expanded}"` : ''}>${icon(name)}${name === 'toggle' ? `<span>${label}</span>` : ''}</button>`;
             const title = note.title ? `<strong class="note-title">${renderInlineMath(note.title, { preamble: this.research.preamble() })}</strong>` : '';
             const reply = parent ? this.research.link(this.currentItem, parent, '↳ ' + noteLabel(parent), 'reply-parent').outerHTML : '';
-            const handle = canReorder ? `<button class="note-drag-handle" type="button" data-note-drag-handle title="${this.literal('Drag to reorder', '拖动排序')}" aria-label="${this.literal('Drag to reorder', '拖动排序')}">↕</button>` : '';
+            const handle = canReorder ? `<button class="note-drag-handle" type="button" data-note-drag-handle title="${this.literal('Drag to reorder', '拖动排序')}" aria-label="${this.literal('Drag to reorder', '拖动排序')}">${icon('drag')}</button>` : '';
             return `
                 <article class="note-card" data-note-id="${id}" style="--depth:${replyDepth(note, byId)}"${canReorder ? ' data-note-draggable="true"' : ''}>
                     <div class="note-card-head">
@@ -2935,7 +2976,12 @@ class ResearchQaApp {
         delete body.dataset.notePreview;
         body.dataset[expanded ? 'noteRender' : 'notePreview'] = noteId;
         this.paintNote(note, body);
-        card.querySelector('[data-note-action="toggle"]').textContent = this.text(expanded ? 'collapse' : 'expand');
+        const toggle = card.querySelector('[data-note-action="toggle"]');
+        const label = this.text(expanded ? 'collapse' : 'expand');
+        toggle.querySelector('span').textContent = toggle.title = label;
+        toggle.setAttribute('aria-label', label);
+        toggle.setAttribute('aria-expanded', String(expanded));
+        this.updateNoteControls();
         if (!expanded && this.focusNoteId === noteId) {
             this.focusNoteId = '';
             this.syncRouteState({ replace: true });
@@ -3163,8 +3209,12 @@ class ResearchQaApp {
         try {
             await this.saveDatabaseSnapshot();
             if (String(this.currentId) === String(itemId)) this.currentSummary = this.db.items.find((entry) => String(entry.id) === String(itemId)) ?? this.currentSummary;
-            this.queuePinFeedback(itemId, target.isPinned ? 'pinned' : 'unpinned');
-            this.refreshVisiblePanels();
+            this.renderList();
+            if (this.currentItem && String(this.currentItem.id) === String(itemId)) this.renderPinButton();
+            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                const pin = this.elements.list.querySelector(`[data-list-action="pin"][data-item-id="${CSS.escape(itemId)}"]`);
+                pin?.animate([{ transform: 'scale(.8)' }, { transform: 'scale(1.15)' }, { transform: 'scale(1)' }], 280);
+            }
             this.toast(this.text(target.isPinned ? 'toastPinned' : 'toastUnpinned'));
         } catch (error) {
             this.toast(error.message, 'error');

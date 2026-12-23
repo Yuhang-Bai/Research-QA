@@ -118,7 +118,7 @@ export function createProblemDirectory({ workspace, sidebar, searchInput, compos
     dialog.addEventListener('click', event => { if (event.target === dialog) closeExpanded(); });
     dialog.addEventListener('keydown', event => {
         if (event.key !== 'Tab') return;
-        const controls = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), a[href], summary, [tabindex]:not([tabindex="-1"])')]
+        const controls = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], summary, [tabindex]:not([tabindex="-1"])')]
             .filter(element => element.getClientRects().length && !element.closest('[inert]'));
         const first = controls[0], last = controls.at(-1);
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }

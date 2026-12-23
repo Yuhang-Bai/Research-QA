@@ -37,5 +37,6 @@ export function matchesLibraryFilter(item, filter) {
     if (filter === 'pinned') return Boolean(item.isPinned);
     if (filter === 'notes') return Boolean(item.answers?.length);
     if (filter === 'shared') return Boolean(item.shareId);
+    if (filter === 'blocked' || filter === 'next') return Boolean(item.answers?.some(note => note.stage === filter));
     return true;
 }

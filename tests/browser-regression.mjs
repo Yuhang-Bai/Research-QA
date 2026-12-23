@@ -1277,9 +1277,7 @@ test('research drag keeps expanded DOM and updates the saved order, even after r
     assert.equal(await p.evaluate(() => window.originalNote === document.querySelector('[data-note-render="n1"]')), true);
 });
 
-test('research notebook preview on desktop and mobile', async t => {
-    const c = await context(t);
-    const items = researchFixture();
+async function routeMath(c) {
     const math = process.env.RESEARCH_QA_MATHJAX_DIR;
     if (math) {
         await c.route('https://cdn.jsdelivr.net/npm/mathjax@3/es5/**', route => {
@@ -1288,6 +1286,15 @@ test('research notebook preview on desktop and mobile', async t => {
             if (!target.startsWith(path.resolve(math) + path.sep)) return route.abort();
             return route.fulfill({ path: target });
         });
+    }
+    return math;
+}
+
+test('research notebook preview on desktop and mobile', async t => {
+    const c = await context(t);
+    const items = researchFixture();
+    const math = await routeMath(c);
+    if (math) {
         items[0].desc = items[0].desc.replace(' n ', ' $n$ ');
         items[0].answers[0].text = '对任意一条边 $uv$，我们有 $d(u)+d(v)\\leq n$。否则存在共同邻点，构成三角形。';
         items[0].answers[2].text = '由握手引理和柯西不等式，得到 $$4m^2 \\le n \\sum_{v}d(v)^2 \\le mn^2.$$';
@@ -1318,14 +1325,7 @@ const draftUrl = 'http://127.0.0.1:43127/draft';
 
 test('AI drafting sends just idea and language, reviews before saving and keeps clarifications separate', async t => {
     const c = await context(t);
-    const math = process.env.RESEARCH_QA_MATHJAX_DIR;
-    if (math) {
-        await c.route('https://cdn.jsdelivr.net/npm/mathjax@3/es5/**', route => {
-            const target = path.resolve(math, new URL(route.request().url()).pathname.split('/es5/')[1]);
-            if (!target.startsWith(path.resolve(math) + path.sep)) return route.abort();
-            return route.fulfill({ path: target });
-        });
-    }
+    const math = await routeMath(c);
     const requests = [];
     const draft = { title: 'Planar Turán Number of $C_8$',
         statement: 'Let $G$ be a planar graph on $n$ vertices containing no copy of $C_8$. Determine the maximum possible number of edges in $G$, denoted by\n\n$$\\operatorname{ex}_{\\mathcal P}(n,C_8).$$',
@@ -1425,4 +1425,72 @@ test('AI quota failures and stopped responses leave existing text intact', async
     assert.equal(await p.locator('#ai-answer').inputValue(), '');
     await p.locator('#ai-close').click();
     assert.equal(await p.locator('.cm-content').innerText(), 'Original statement');
+});
+
+test('desk sorts only the view, keeps pins, opens the marked note and expands the thread', async t => {
+    const c = await context(t);
+    const math = await routeMath(c);
+    const items = researchFixture();
+    items[0].isPinned = true;
+    const entries = [
+        ['平面图中 $C_8$ 的极值问题', 'blocked'],
+        ['极值图的稳定性', 'solved'],
+        ['正则图的独立数与色数', ''],
+        ['Ramsey numbers for sparse graphs', 'next'],
+        ['由度数序列估计三角形的个数', ''],
+        ['不含四边形的二分图', 'blocked'],
+        ['平面图中的短圈与面数', 'solved'],
+        ['匹配覆盖与交错路', '']
+    ];
+    for (const [i, [title, stage]] of entries.entries()) {
+        const id = 'p' + i;
+        const item = problem(id, title);
+        item.date = new Date(Date.UTC(2026, 10, 2 - i, 12)).toISOString();
+        if (stage) item.answers.push({ id: id + '-note', title: '边界情形', text: '检查边界条件。', date: item.date, stage });
+        items.push(item);
+    }
+    items.forEach((item, i) => { item.sortRank = i; });
+    await seed(c, items);
+    await c.addInitScript(() => {
+        if (location.hostname === '127.0.0.1') localStorage.setItem('rq_v2_language', 'zh');
+    });
+    const p = await open(c);
+    const before = await read(p);
+    const manual = await visibleIds(p);
+    if (math) await row(p, 'p0').locator('h3 mjx-container').first().waitFor();
+    await directoryScreenshot(p, 'desk-home');
+    await p.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(p);
+    await directoryScreenshot(p, 'desk-mobile');
+    await p.setViewportSize({ width: 1180, height: 800 });
+    await p.locator('#library-order').selectOption('recent');
+    assert.deepEqual((await visibleIds(p)).slice(0, 2), ['a', 'p0']);
+    assert.equal(await p.locator('.problem-row[data-draggable="true"]').count(), 0);
+    await p.locator('#library-order').selectOption('manual');
+    assert.deepEqual(await visibleIds(p), manual);
+    await p.locator('#library-order').blur();
+    await p.keyboard.press('/');
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'search-input');
+    await row(p, 'a').locator('.row-marker a').click();
+    await p.locator('[data-note-render="n4"]').waitFor();
+    await p.locator('#toggle-all-notes').click();
+    assert.equal(await p.locator('[data-note-render]').count(), 4);
+    await p.locator('#toggle-all-notes').click();
+    assert.equal(await p.locator('[data-note-render]').count(), 0);
+    assert.equal(new URL(p.url()).searchParams.has('note'), false);
+    assert.deepEqual(await read(p), before);
+});
+
+test('desk inline formula wraps the selection as one undoable edit', async t => {
+    const c = await context(t);
+    await seed(c, [problem()]);
+    const p = await open(c, '?item=a');
+    await p.locator('#edit-problem-btn').click();
+    const source = p.locator('.cm-content');
+    await source.fill('x+y');
+    await p.keyboard.press('Control+a');
+    await p.locator('[data-math="inline"]').click();
+    assert.equal(await source.innerText(), '$x+y$');
+    await p.keyboard.press('Control+z');
+    assert.equal(await source.innerText(), 'x+y');
 });
