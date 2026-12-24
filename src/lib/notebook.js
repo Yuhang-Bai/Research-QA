@@ -34,6 +34,11 @@ export function contentReferences(item) {
 }
 
 export function matchesLibraryFilter(item, filter) {
+    if (filter === 'solved') return item.isSolved === true;
+    if (filter === 'unsolved') return item.isSolved !== true;
+    if (filter === 'paper-done') return item.paperCompleted === true;
+    if (filter === 'paper-pending') return item.paperCompleted !== true;
+    if (filter === 'to-write') return item.isSolved === true && item.paperCompleted !== true;
     if (filter === 'pinned') return Boolean(item.isPinned);
     if (filter === 'notes') return Boolean(item.answers?.length);
     if (filter === 'shared') return Boolean(item.shareId);

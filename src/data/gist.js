@@ -162,6 +162,11 @@ export async function fetchSharedItem(gistId, token = '') {
     return readJsonFile(file, token);
 }
 
+// The owner's completion flags belong in main_db.json, not the shared copy.
+function sharedJson({ isSolved, paperCompleted, ...content }) {
+    return JSON.stringify(content, null, 2);
+}
+
 export async function saveSharedItem(gistId, token, item) {
     const response = await fetch(`${GITHUB_API}/gists/${gistId}`, {
         method: 'PATCH',
@@ -169,7 +174,7 @@ export async function saveSharedItem(gistId, token, item) {
         body: JSON.stringify({
             files: {
                 'shared_item.json': {
-                    content: JSON.stringify(item, null, 2)
+                    content: sharedJson(item)
                 }
             }
         })
@@ -206,7 +211,7 @@ export async function createSharedItem(token, item) {
             public: false,
             files: {
                 'shared_item.json': {
-                    content: JSON.stringify(item, null, 2)
+                    content: sharedJson(item)
                 }
             }
         })

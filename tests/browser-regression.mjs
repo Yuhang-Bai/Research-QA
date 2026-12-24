@@ -129,10 +129,15 @@ test('sharing and a later edit retain linkage and publish updated content', asyn
         if (req.method() === 'POST' || req.method() === 'PATCH') { shared = JSON.parse(JSON.parse(req.postData()).files['shared_item.json'].content); return route.fulfill({ json: { id: 'audit-share' } }); }
         return route.fulfill({ json: { files: { 'shared_item.json': { filename: 'shared_item.json', content: JSON.stringify(shared) } } } });
     });
-    await seed(c, [problem()], { token: config.token, mainGistId: '' }); const p = await open(c, '?item=a');
+    await seed(c, [{ ...problem(), isSolved: true, paperCompleted: true }], { token: config.token, mainGistId: '' }); const p = await open(c, '?item=a');
     await clickAction(p, '#share-item-btn'); await until(async () => (await read(p)).items[0].shareId === 'audit-share');
+    assert.equal('isSolved' in shared, false);
+    assert.equal('paperCompleted' in shared, false);
     await p.reload(); await p.locator('#detail-title').waitFor({ state: 'visible' }); await beginEdit(p, 'Updated share'); await save(p);
     await until(() => shared?.title === 'Updated share');
+    assert.equal('isSolved' in shared, false);
+    assert.equal('paperCompleted' in shared, false);
+    assert.equal((await read(p)).items[0].isSolved, true);
     assert.equal((await read(p)).items[0].shareId, 'audit-share'); await until(async () => !(await read(p, dbKey + ':dirty')));
 });
 
@@ -1432,6 +1437,99 @@ test('AI quota failures and stopped responses leave existing text intact', async
     assert.equal(await p.locator('.cm-content').innerText(), 'Original statement');
 });
 
+test('problem status toggles in place, survives reload and filters independently of notes', async t => {
+    const c = await context(t);
+    const [a, b] = researchFixture();
+    a.isPinned = true;
+    a.answers = [a.answers[0]];
+    await seed(c, [a, b]);
+    const p = await open(c);
+    const status = row(p, 'a').locator('[data-list-action="solve"]');
+    const before = p.url();
+    assert.equal(await status.getAttribute('aria-pressed'), 'false');
+    assert.equal(await row(p, 'a').locator('.stage-solved').count(), 1);
+    await p.evaluate(() => { window.firstTitle = document.querySelector('.problem-row h3'); });
+    await status.click();
+    await until(async () => await status.getAttribute('aria-pressed') === 'true');
+    assert.equal(p.url(), before);
+    assert.equal(await p.evaluate(() => window.firstTitle === document.querySelector('.problem-row h3')), true);
+    const stored = (await read(p)).items[0];
+    assert.equal(stored.isSolved, true);
+    assert.equal(stored.isPinned, true);
+    assert.equal(stored.date, a.date);
+    assert.deepEqual(stored.answers, a.answers);
+    await p.reload();
+    await status.waitFor();
+    assert.equal(await status.getAttribute('aria-pressed'), 'true');
+    await clickAction(p, '[data-library-filter="solved"]');
+    assert.deepEqual(await visibleIds(p), ['a']);
+    await p.keyboard.press('Escape');
+    await p.setViewportSize({ width: 320, height: 568 });
+    await assertNoHorizontalOverflow(p);
+    const box = await status.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 320);
+    await status.click();
+    await p.locator('.directory-empty').waitFor();
+    await clickAction(p, '[data-library-filter="unsolved"]');
+    assert.deepEqual(await visibleIds(p), ['a', 'b']);
+    assert.equal((await read(p)).items[0].isSolved, false);
+    await p.keyboard.press('Escape');
+    await p.locator('[data-view-mode="trash"]').click();
+    assert.equal(await p.locator('[data-list-action="solve"]').count(), 0);
+});
+
+test('paper completion is independent, filters the writing queue and persists across tabs', async t => {
+    const c = await context(t);
+    await seed(c, [{ ...problem(), isSolved: true }, problem('b', 'Second')]);
+    const reader = await open(c, '?item=a');
+    const p = await open(c);
+    const paper = id => row(p, id).locator('[data-list-action="paper"]');
+    await clickAction(p, '[data-library-filter="to-write"]');
+    await p.keyboard.press('Escape');
+    assert.deepEqual(await visibleIds(p), ['a']);
+    await paper('a').click();
+    await p.locator('.directory-empty').waitFor();
+    await reader.bringToFront();
+    await until(async () => await row(reader, 'a').locator('[data-list-action="paper"]').getAttribute('aria-pressed') === 'true');
+    await p.bringToFront();
+    await clickAction(p, '[data-library-filter="paper-pending"]');
+    await p.keyboard.press('Escape');
+    assert.deepEqual(await visibleIds(p), ['b']);
+    await p.setViewportSize({ width: 320, height: 568 });
+    await paper('b').click();
+    await p.locator('.directory-empty').waitFor();
+    await clickAction(p, '[data-library-filter="paper-done"]');
+    assert.deepEqual(await visibleIds(p), ['a', 'b']);
+    await p.reload();
+    await paper('b').waitFor();
+    assert.equal(await paper('b').getAttribute('aria-pressed'), 'true');
+    assert.equal(await row(p, 'b').locator('[data-list-action="solve"]').getAttribute('aria-pressed'), 'false');
+    await paper('a').click();
+    await until(async () => (await read(p)).items[0].paperCompleted === false);
+    assert.equal((await read(p)).items[0].isSolved, true);
+});
+
+test('problem status in the sidebar syncs to the main Gist and survives a later edit', async t => {
+    let remote = { items: [problem()], trash: [] };
+    let version = 1;
+    const c = await context(t, route => {
+        if (route.request().method() === 'GET') return route.fulfill({ json: response(remote, 'v' + version) });
+        remote = JSON.parse(route.request().postDataJSON().files['main_db.json'].content);
+        return route.fulfill({ json: { history: [{ version: 'v' + ++version }] } });
+    });
+    await seed(c, remote.items, config);
+    const p = await open(c, '?item=a');
+    await row(p, 'a').locator('[data-list-action="solve"]').click();
+    await until(async () => remote.items[0].isSolved && !(await read(p, mainKey + ':dirty')));
+    await row(p, 'a').locator('[data-list-action="paper"]').click();
+    await until(async () => remote.items[0].paperCompleted && !(await read(p, mainKey + ':dirty')));
+    await beginEdit(p, 'Updated title');
+    await save(p);
+    await until(() => remote.items[0].title === 'Updated title');
+    assert.equal(remote.items[0].isSolved, true);
+    assert.equal(remote.items[0].paperCompleted, true);
+});
+
 test('desk sorts only the view, keeps pins, opens the marked note and expands the thread', async t => {
     const c = await context(t);
     const math = await routeMath(c);
@@ -1450,6 +1548,8 @@ test('desk sorts only the view, keeps pins, opens the marked note and expands th
     for (const [i, [title, stage]] of entries.entries()) {
         const id = 'p' + i;
         const item = problem(id, title);
+        item.isSolved = i === 1 || i === 4;
+        item.paperCompleted = i === 1;
         item.date = new Date(Date.UTC(2026, 10, 2 - i, 12)).toISOString();
         if (stage) item.answers.push({ id: id + '-note', title: '边界情形', text: '检查边界条件。', date: item.date, stage });
         items.push(item);

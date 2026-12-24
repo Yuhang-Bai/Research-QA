@@ -97,6 +97,25 @@ test('workspace snapshot round-trips note and problem trash entries', () => {
     assert.equal(itemEntry.title, 'Old problem');
 });
 
+test('problem completion survives a backup and trash, without inheriting a note stage', () => {
+    const db = structuredClone(sampleDatabase);
+    db.items[0].isSolved = true;
+    db.items[0].paperCompleted = false;
+    db.trash[1].isSolved = true;
+    db.trash[1].paperCompleted = true;
+    const snapshot = serializeWorkspaceSnapshot(db);
+    const restored = parseWorkspaceSnapshot(snapshot);
+    assert.equal(restored.items[0].isSolved, true);
+    assert.equal(restored.items[0].paperCompleted, false);
+    assert.equal(restored.trash[1].isSolved, true);
+    assert.equal(restored.trash[1].paperCompleted, true);
+    delete snapshot.library.problems[0].isSolved;
+    delete snapshot.library.problems[0].paperCompleted;
+    snapshot.library.problems[0].notes[0].stage = 'solved';
+    assert.equal(parseWorkspaceSnapshot(snapshot).items[0].isSolved, false);
+    assert.equal(parseWorkspaceSnapshot(snapshot).items[0].paperCompleted, false);
+});
+
 test('workspace snapshot survives a JSON stringify/parse cycle', () => {
     const snapshot = serializeWorkspaceSnapshot(sampleDatabase);
     const restored = deserializeWorkspaceSnapshot(JSON.parse(JSON.stringify(snapshot)));

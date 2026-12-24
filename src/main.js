@@ -12,7 +12,7 @@
 } from './data/config.js';
 import { acknowledgeSync, commitDatabase, getValue, readDatabaseState, replaceFromRemote, setValue } from './data/idb.js';
 import { createMainDatabase, createSharedItem, fetchMainDatabase, fetchSharedItem, saveMainDatabase, saveSharedItem } from './data/gist.js';
-import { noteFields, parseWorkspaceSnapshot, serializeWorkspaceSnapshot } from './data/workspace.js';
+import { noteFields, parseWorkspaceSnapshot, problemFlags, serializeWorkspaceSnapshot } from './data/workspace.js';
 import { sameValue } from './data/merge.js';
 import { icon, latestMarker, problemEmblem, setupDesk, shortDate, sortDirectory, translateDesk } from './lib/desk.js';
 import { ResearchTools } from './lib/research-tools.js';
@@ -392,6 +392,7 @@ function normalizeItem(item = {}) {
         preamble: typeof item.preamble === 'string' ? item.preamble : '',
         answers: Array.isArray(item.answers) ? item.answers.map(normalizeNote) : [],
         date: typeof item.date === 'string' ? item.date : new Date().toISOString(),
+        ...problemFlags(item),
         isPinned: Boolean(item.isPinned),
         pinnedAt: typeof item.pinnedAt === 'string'
             ? item.pinnedAt
@@ -1045,6 +1046,9 @@ class ResearchQaApp {
                 if (listAction.dataset.listAction === 'pin') {
                     this.togglePinById(listAction.dataset.itemId);
                 }
+                if (listAction.dataset.listAction === 'solve' || listAction.dataset.listAction === 'paper') {
+                    this.toggleCompletion(listAction.dataset.itemId, listAction.dataset.listAction);
+                }
                 return;
             }
 
@@ -1678,6 +1682,7 @@ class ResearchQaApp {
                     if (selectionMark !== this.selectionToken || this.composerState.open || key !== this.databaseCacheKey
                         || this.db.items.find(item => String(item.id) === String(summary.id)) !== summary) return;
                     const hydrated = normalizeItem({ ...remote, id: summary.id, shareId: summary.shareId,
+                        ...problemFlags(summary),
                         isPinned: summary.isPinned, pinnedAt: summary.pinnedAt, sortRank: summary.sortRank });
                     this.currentItem = hydrated;
                     this.db.items[this.db.items.indexOf(summary)] = clone(hydrated);
@@ -2385,7 +2390,8 @@ class ResearchQaApp {
         const listHtml = `
             <div class="directory-columns">
                 <span>${trash ? this.text('viewTrash') : this.literal('Problem', '问题标题')}</span>
-                <span>${trash ? '' : this.literal('Latest marker', '最新标记')}</span>
+                <span>${trash ? '' : this.literal('Problem & paper', '解题与论文')}</span>
+                <span>${trash ? '' : this.literal('Note progress', '笔记进展')}</span>
                 <span>${this.literal('Notes', '笔记')}</span>
                 <span>${trash ? this.literal('Deleted', '删除时间') : this.literal('Updated', '最近更新')}</span>
                 <span></span>
@@ -2395,14 +2401,36 @@ class ResearchQaApp {
             </div>
             ${items.length > this.listLimit ? `<button class="secondary-btn" data-load-more>${this.literal('Show more', '显示更多')} (${this.listLimit}/${items.length})</button>` : ''}
         `;
-        if (this.lastListHtml === listHtml) {
-            return;
+        if (this.lastListHtml !== listHtml) {
+            this.lastListHtml = listHtml;
+            const scrollTop = this.elements.list.scrollTop;
+            setRenderedHtml(this.elements.list, { html: listHtml });
+            this.renderDirectoryMath();
+            this.elements.list.scrollTop = scrollTop;
         }
-        this.lastListHtml = listHtml;
-        const scrollTop = this.elements.list.scrollTop;
-        setRenderedHtml(this.elements.list, { html: listHtml });
-        this.renderDirectoryMath();
-        this.elements.list.scrollTop = scrollTop;
+        // Keep completion outside the HTML cache so ticking a row preserves typeset titles and focus.
+        if (!trash) {
+            const visible = new Map(items.slice(0, this.listLimit).map(item => [item.id, item]));
+            for (const button of this.elements.list.querySelectorAll('button.row-status')) {
+                this.updateCompletionButton(button, visible.get(button.dataset.itemId));
+            }
+        }
+    }
+
+    updateCompletionButton(button, item) {
+        const paper = button.dataset.listAction === 'paper';
+        const done = paper ? item.paperCompleted : item.isSolved;
+        const text = paper
+            ? (done ? this.literal('Paper done', '论文已完成') : this.literal('Paper pending', '论文未完成'))
+            : (done ? this.literal('Solved', '已解决') : this.literal('Unsolved', '未解决'));
+        if (button.textContent === text) return;
+        const label = paper ? this.literal('Paper finished', '论文已完成') : this.literal('Problem solved', '问题已解决');
+        button.setAttribute('aria-pressed', String(done));
+        button.setAttribute('aria-label', label + ': ' + item.title);
+        button.title = paper
+            ? (done ? this.literal('Mark paper as unfinished', '标为论文未完成') : this.literal('Mark paper as finished', '标为论文已完成'))
+            : (done ? this.literal('Mark as unsolved', '标为未解决') : this.literal('Mark as solved', '标为已解决'));
+        button.textContent = text;
     }
 
     getItemTags(item) {
@@ -2414,7 +2442,11 @@ class ResearchQaApp {
     }
 
     renderLibraryFilters(collection) {
-        const filters = [ ['all', this.literal('All problems', '全部问题')], ['pinned', this.text('pinnedBadge')], ['notes', this.literal('With notes', '有研究记录')], ['shared', this.text('sharedBadge')],
+        const filters = [ ['all', this.literal('All problems', '全部问题')],
+            ['unsolved', this.literal('Unsolved', '未解决')], ['solved', this.literal('Solved', '已解决')],
+            ['to-write', this.literal('Solved, paper pending', '已解决，论文未完成')],
+            ['paper-pending', this.literal('Paper pending', '论文未完成')], ['paper-done', this.literal('Paper done', '论文已完成')],
+            ['pinned', this.text('pinnedBadge')], ['notes', this.literal('With notes', '有研究记录')], ['shared', this.text('sharedBadge')],
             ['blocked', this.literal(...labels.blocked)], ['next', this.literal(...labels.next)] ];
         document.getElementById('library-filters').innerHTML = this.viewMode === 'trash' ? '' : filters.map(([key, label]) => `<button type="button" data-library-filter="${key}" aria-pressed="${key === this.libraryFilter}"><span class="filter-dot ${key}"></span>${label}<span>${collection.filter(item => matchesLibraryFilter(item, key)).length}</span></button>`).join('');
         const tags = [...new Set(collection.flatMap(item => this.getItemTags(item)))].sort((a, b) => a.localeCompare(b)).slice(0, 40);
@@ -2441,7 +2473,8 @@ class ResearchQaApp {
         const badge = entry.type === 'note' ? this.text('archivedNote') : entry.shareId ? this.text('sharedBadge') : '';
         let progress = '';
         if (marker) {
-            const link = this.research.link(entry, marker, this.literal(...labels[marker.stage]), 'stage stage-' + marker.stage);
+            const markerText = marker.stage === 'solved' ? this.literal('Note: solved', '笔记：已解决') : this.literal(...labels[marker.stage]);
+            const link = this.research.link(entry, marker, markerText, 'stage stage-' + marker.stage);
             link.title = this.literal('Latest marked note: ', '最新标记的笔记：') + noteLabel(marker);
             progress = link.outerHTML;
         }
@@ -2451,9 +2484,15 @@ class ResearchQaApp {
                 <span class="problem-icon" aria-hidden="true">${problemEmblem(entry.id)}</span>
                 <span class="problem-row-text"><h3${math ? ' data-title-math' : ''}>${math ? renderInlineMath(title, { preamble }) : escapeHtml(title)}</h3>${badge ? `<span class="row-secondary">${badge}</span>` : ''}</span>
             </a>
-            <span class="row-marker">${progress}</span>
-            <span class="row-count" title="${this.text('researchNotes')}">${icon('notes')}${noteCount}</span>
-            <time class="row-date" title="${formatDate(date)}">${shortDate(date)}</time>
+            <div class="row-info">
+                <div class="row-completion">${archived ? '' : `
+                    <button type="button" class="row-status" data-list-action="solve" data-item-id="${id}"></button>
+                    <button type="button" class="row-status" data-list-action="paper" data-item-id="${id}"></button>`}
+                </div>
+                <span class="row-marker">${progress}</span>
+                <span class="row-count" title="${this.text('researchNotes')}">${icon('notes')}${noteCount}</span>
+                <time class="row-date" title="${formatDate(date)}">${shortDate(date)}</time>
+            </div>
             <div class="problem-row-actions">
                 ${!archived ? action('pin', entry.isPinned ? this.text('unpin') : this.text('pin'), 'pin') : ''}
                 ${action('open-tab', this.literal('Open in new tab', '在新标签页打开'), 'open')}
@@ -3204,6 +3243,31 @@ class ResearchQaApp {
         }
 
         await this.togglePinById(this.currentItem.id);
+    }
+
+    async toggleCompletion(itemId, action) {
+        if (this.visitorGistId || this.viewMode !== 'active') return;
+        if (this.saving || this.sharing || this.pendingLocalCommits || this.composerState.open) {
+            this.toast(this.literal('Save or close the editor before changing the library.', '请先保存或关闭编辑器，再修改问题库。'));
+            return;
+        }
+        const item = this.db.items.find(entry => entry.id === itemId);
+        if (!item) return;
+        const field = action === 'paper' ? 'paperCompleted' : 'isSolved';
+        item[field] = !item[field];
+        try {
+            await this.saveDatabaseSnapshot();
+            if (this.viewMode !== 'active') return;
+            const current = this.db.items.find(entry => entry.id === this.currentItem?.id);
+            if (current) {
+                this.currentSummary = current;
+                Object.assign(this.currentItem, problemFlags(current));
+            }
+            this.renderList();
+        } catch (error) {
+            this.renderList();
+            this.toast(error.message, 'error');
+        }
     }
 
     async togglePinById(itemId) {

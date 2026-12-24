@@ -14,6 +14,11 @@ function toBoolean(value) {
     return Boolean(value);
 }
 
+// Only explicit problem-level flags count; progress on a note is independent.
+export function problemFlags(problem) {
+    return { isSolved: problem.isSolved === true, paperCompleted: problem.paperCompleted === true };
+}
+
 function toNumberOrNull(value) {
     if (value == null || value === '') return null;
     const parsed = Number(value);
@@ -59,6 +64,7 @@ function serializeProblem(problem = {}) {
         statement: toText(problem.desc),
         latexPreamble: toText(problem.preamble),
         updatedAt: toText(problem.date),
+        ...problemFlags(problem),
         pin: {
             enabled: toBoolean(problem.isPinned),
             pinnedAt: toText(problem.pinnedAt),
@@ -110,6 +116,7 @@ function deserializeProblem(problem = {}) {
         desc: toText(problem.statement),
         preamble: toText(problem.latexPreamble),
         date: toText(problem.updatedAt),
+        ...problemFlags(problem),
         isPinned: toBoolean(problem.pin?.enabled),
         pinnedAt: toText(problem.pin?.pinnedAt),
         sortRank: toNumberOrNull(problem.pin?.sortRank),
