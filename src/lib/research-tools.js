@@ -402,6 +402,7 @@ export class ResearchTools {
             byId('note-stage').value = draft.stage || '';
         }
         app.editor.setValue(draft.text);
+        app.scheduleComposerPreview(draft.text, true);
         this.changed();
         app.editor.focus();
     }

@@ -1,4 +1,4 @@
-import { protectMath } from './renderer.js';
+import { protectMath, THEOREMS } from './tex.js';
 
 export const labels = {
     proof: ['Proof', '证明'], lemma: ['Lemma', '引理'], idea: ['Idea', '思路'],
@@ -94,8 +94,12 @@ function texBody(text) {
     return output.split(/(@@RQ_MATH_\d+@@)/g).map(chunk => {
         const index = chunk.match(/^@@RQ_MATH_(\d+)@@$/)?.[1];
         if (index != null && placeholders[index]) return placeholders[index];
-        return texText(chunk).replace(/\\textbackslash\{\}(begin|end)\\\{(proof|theorem|lemma|problem|definition|conjecture)\\\}/g,
-            (_, action, env) => `\\${action}{${env}}`);
+        return texText(chunk)
+            .replace(/\\textbackslash\{\}(begin|end)\\\{([a-z]+)\\\}/g, (raw, action, env) =>
+                THEOREMS.includes(env) || ['proof', 'enumerate', 'itemize'].includes(env) ? '\\' + action + '{' + env + '}' : raw)
+            .replace(/\\textbackslash\{\}item\b/g, '\\item')
+            .replace(/\\textbackslash\{\}(label|eqref|ref)\\\{([a-zA-Z0-9:.-]+)\\\}/g,
+                (_, command, label) => '\\' + command + '{' + label + '}');
     }).join('');
 }
 
@@ -108,7 +112,7 @@ export function exportSource(item, format, language = 'en') {
         lines.push('% Compile with XeLaTeX. Review custom commands and Markdown before use.',
             `\\documentclass{${chinese ? 'ctexart' : 'article'}}`,
             '\\usepackage{amsmath,amssymb,amsthm}',
-            ...['theorem', 'lemma', 'problem', 'definition', 'conjecture'].map(env =>
+            ...THEOREMS.map(env =>
                 `\\newtheorem{${env}}{${env[0].toUpperCase() + env.slice(1)}}`),
             item.preamble, '\\begin{document}', `\\section*{${texBody(item.title)}}`, texBody(item.desc));
     } else {

@@ -6,8 +6,15 @@ import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { markdown } from '@codemirror/lang-markdown';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
 import { languages } from '@codemirror/language-data';
+import { setDiagnostics } from '@codemirror/lint';
 
 export const LATEX_SNIPPETS = [
+    ...['proposition', 'corollary', 'remark', 'claim', 'observation', 'example', 'notation',
+        'equation', 'alignat', 'gather', 'enumerate', 'itemize'].map(name => ({
+        label: '\\begin{' + name + '}', type: 'keyword',
+        apply: '\\begin{' + name + '}' + (name === 'alignat' ? '{2}' : '') +
+            (['itemize', 'enumerate'].includes(name) ? '\n\\item ' : '\n') + '\n\\end{' + name + '}'
+    })),
     { label: '\\begin{theorem}', type: 'keyword', apply: '\\begin{theorem}\n\\label{thm:}\n\n\\end{theorem}' },
     { label: '\\begin{lemma}', type: 'keyword', apply: '\\begin{lemma}\n\\label{lem:}\n\n\\end{lemma}' },
     { label: '\\begin{definition}', type: 'keyword', apply: '\\begin{definition}\n\\label{def:}\n\n\\end{definition}' },
@@ -88,6 +95,15 @@ export function createMarkdownEditor({ host, initialValue = '', placeholderText 
     return {
         getValue() {
             return view.state.doc.toString();
+        },
+        diagnose(issues, language) {
+            view.dispatch(setDiagnostics(view.state, issues.map(({ from, to, en, zh }) => ({
+                from, to, message: language === 'zh' ? zh : en, severity: 'error'
+            }))));
+        },
+        locate(position) {
+            view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: 'center' }) });
+            view.focus();
         },
         setValue(nextValue) {
             // Each document owns its undo history.

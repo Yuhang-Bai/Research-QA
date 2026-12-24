@@ -14,25 +14,12 @@
             document.documentElement.dataset.boot = 'pending';
         })();
     </script>
-    <script>
-        window.MathJax = {
-            loader: { load: ['[tex]/physics', '[tex]/mhchem', '[tex]/color', '[tex]/cancel', '[tex]/boldsymbol'] },
-            tex: {
-                packages: { '[+]': ['physics', 'mhchem', 'color', 'cancel', 'boldsymbol'] },
-                inlineMath: [['$', '$'], ['\\(', '\\)']],
-                displayMath: [['$$', '$$'], ['\\[', '\\]']],
-                processEscapes: true,
-                tags: 'ams'
-            },
-            startup: { typeset: false }
-        };
-    </script>
-    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
     <link rel="stylesheet" href="./styles.css">
     <link rel="stylesheet" href="./notebook.css">
     <link rel="stylesheet" href="./research.css">
     <link rel="stylesheet" href="./drafting.css">
     <link rel="stylesheet" href="./desk.css">
+    <link rel="stylesheet" href="./math.css">
 </head>
 <body>
     <div class="modal hidden auth-screen" id="auth-screen">
@@ -280,6 +267,7 @@
                     </div>
                 </div>
                 <div class="composer-actions"><span id="composer-save-status" role="status" aria-live="polite"></span>
+                    <button type="button" id="math-issues" hidden></button>
                     <button class="secondary-btn" id="cancel-composer-btn">Cancel</button>
                     <button class="primary-btn" id="save-composer-btn">Save</button>
                 </div>

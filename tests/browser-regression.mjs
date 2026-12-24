@@ -1233,7 +1233,8 @@ test('research editor inserts stable links, previews macros and exports both sou
     await p.locator('.cm-content').fill('$x\\in\\R$');
     await p.keyboard.press('End');
     await p.locator('#formula-lens').waitFor();
-    assert.match(await p.locator('#formula-lens').innerText(), /mathbb/);
+    await p.locator('#formula-lens mjx-container').waitFor();
+    assert.equal(await p.locator('#formula-lens mjx-assistive-mml').textContent(), 'x∈R');
     await p.locator('#insert-link-btn').click();
     await p.locator('#research-content input').fill('平衡划分');
     await p.locator('.reference-choice').first().click();
@@ -1287,38 +1288,20 @@ test('research drag keeps expanded DOM and updates the saved order, even after r
     assert.equal(await p.evaluate(() => window.originalNote === document.querySelector('[data-note-render="n1"]')), true);
 });
 
-async function routeMath(c) {
-    const math = process.env.RESEARCH_QA_MATHJAX_DIR;
-    if (math) {
-        await c.route('https://cdn.jsdelivr.net/npm/mathjax@3/es5/**', route => {
-            const relative = new URL(route.request().url()).pathname.split('/es5/')[1];
-            const target = path.resolve(math, relative);
-            if (!target.startsWith(path.resolve(math) + path.sep)) return route.abort();
-            return route.fulfill({ path: target });
-        });
-    }
-    return math;
-}
-
 test('research notebook preview on desktop and mobile', async t => {
     const c = await context(t);
     const items = researchFixture();
-    const math = await routeMath(c);
-    if (math) {
-        items[0].desc = items[0].desc.replace(' n ', ' $n$ ');
-        items[0].answers[0].text = '对任意一条边 $uv$，我们有 $d(u)+d(v)\\leq n$。否则存在共同邻点，构成三角形。';
-        items[0].answers[2].text = '由握手引理和柯西不等式，得到 $$4m^2 \\le n \\sum_{v}d(v)^2 \\le mn^2.$$';
-    }
+    items[0].desc = items[0].desc.replace(' n ', ' $n$ ');
+    items[0].answers[0].text = '对任意一条边 $uv$，我们有 $d(u)+d(v)\\leq n$。否则存在共同邻点，构成三角形。';
+    items[0].answers[2].text = '由握手引理和柯西不等式，得到 $$4m^2 \\le n \\sum_{v}d(v)^2 \\le mn^2.$$';
     await seed(c, [...items, problem('c', '极值图的稳定性'), problem('d', '正则图的独立数'), problem('e', '平面图中的短圈')]);
     await c.addInitScript(() => {
         if (location.hostname === '127.0.0.1') localStorage.setItem('rq_v2_language', 'zh');
     });
     const p = await open(c, '?item=a');
     await p.locator('[data-note-preview="n1"]:not(.note-pending)').waitFor();
-    if (math) {
-        await p.locator('[data-note-preview="n1"] mjx-container').first().waitFor();
-        await p.evaluate(() => document.fonts.ready);
-    }
+    await p.locator('[data-note-preview="n1"] mjx-container').first().waitFor();
+    await p.evaluate(() => document.fonts.ready);
     await directoryScreenshot(p, 'research-desktop');
     await p.setViewportSize({ width: 390, height: 844 });
     await assertNoHorizontalOverflow(p);
@@ -1326,7 +1309,7 @@ test('research notebook preview on desktop and mobile', async t => {
     await p.setViewportSize({ width: 1440, height: 960 });
     await p.locator('[data-note-action="edit"][data-note-id="n3"]').click();
     await p.locator('button[data-editor-view="split"]').click();
-    if (math) await p.locator('#composer-preview mjx-container').first().waitFor();
+    await p.locator('#composer-preview mjx-container').first().waitFor();
     await directoryScreenshot(p, 'research-editor');
 });
 
@@ -1335,7 +1318,6 @@ const draftUrl = 'http://127.0.0.1:43127/draft';
 
 test('AI drafting sends just idea and language, reviews before saving and keeps clarifications separate', async t => {
     const c = await context(t);
-    const math = await routeMath(c);
     const requests = [];
     const draft = { title: 'Planar Turán Number of $C_8$',
         statement: 'Let $G$ be a planar graph on $n$ vertices containing no copy of $C_8$. Determine the maximum possible number of edges in $G$, denoted by\n\n$$\\operatorname{ex}_{\\mathcal P}(n,C_8).$$',
@@ -1363,10 +1345,8 @@ test('AI drafting sends just idea and language, reviews before saving and keeps 
     assert.deepEqual(requests, [[{ idea, language: 'en' }, 'Bearer ' + draftCode]]);
     assert.deepEqual(await read(p), before);
     assert.equal(await p.locator('#ai-code').inputValue(), '');
-    if (math) {
-        await p.locator('#ai-preview-body mjx-container[display="true"]').first().waitFor();
-        await p.evaluate(() => document.fonts.ready);
-    }
+    await p.locator('#ai-preview-body mjx-container[display="true"]').first().waitFor();
+    await p.evaluate(() => document.fonts.ready);
     await directoryScreenshot(p, 'draft-desktop');
     await p.setViewportSize({ width: 390, height: 844 });
     await assertNoHorizontalOverflow(p);
@@ -1532,7 +1512,6 @@ test('problem status in the sidebar syncs to the main Gist and survives a later 
 
 test('desk sorts only the view, keeps pins, opens the marked note and expands the thread', async t => {
     const c = await context(t);
-    const math = await routeMath(c);
     const items = researchFixture();
     items[0].isPinned = true;
     const entries = [
@@ -1562,7 +1541,7 @@ test('desk sorts only the view, keeps pins, opens the marked note and expands th
     const p = await open(c);
     const before = await read(p);
     const manual = await visibleIds(p);
-    if (math) await row(p, 'p0').locator('h3 mjx-container').first().waitFor();
+    await row(p, 'p0').locator('h3 mjx-container').first().waitFor();
     await directoryScreenshot(p, 'desk-home');
     await p.setViewportSize({ width: 390, height: 844 });
     await assertNoHorizontalOverflow(p);
@@ -1648,4 +1627,90 @@ test('reading preferences stay local and keep the title aligned and the draft in
     assert.equal(await p.locator('.cm-content').innerText(), 'Unsaved text');
     assert.deepEqual(await read(p), before);
     assert.equal(await read(p, dbKey + ':dirty'), false);
+});
+
+test('rendering: labels survive preview, note expansion and PDF without changing stored content', async t => {
+    const c = await context(t);
+    const item = { ...problem('a', 'Set $\\Study$'), preamble: '\\newcommand{\\Study}{\\mathbb{Z}} % comment',
+        desc: 'Text $\\Study$.\n\n$$\na\n$$\n**between**\n$$b$$\nSee \\eqref{eq:b} and \\ref{lem:a}.',
+        answers: [{ id: 'n', date: '2026-01-01', title: 'Test $\\Study$', text: String.raw`Intro.
+\begin{lemma}[Bound $k$]\label{lem:a}
+\begin{alignat}{2}
+a&=b & c&=d\label{eq:a}\\
+x&=y & z&=q\label{eq:b}
+\end{alignat}
+\end{lemma}` }] };
+    await seed(c, [item]);
+    await c.addInitScript(() => { window.print = () => { window.didPrint = true; }; });
+    const p = await open(c, '?item=a');
+    const before = await read(p);
+    await p.locator('#detail-title mjx-container').waitFor();
+    assert.equal(await p.locator('#detail-title mjx-assistive-mml').textContent(), 'Z');
+    assert.equal(await p.locator('#problem-render strong').innerText(), 'between');
+    assert.equal(await p.locator('#problem-render mjx-container[display]').count(), 2);
+    const ref = p.locator('#problem-render .latex-ref').first();
+    assert.equal(await ref.innerText(), '(2)');
+    await ref.hover();
+    await p.locator('.math-peek mjx-container').waitFor();
+    assert.match(await p.locator('.math-peek mjx-assistive-mml').textContent(), /\(2\)x=y/);
+    await ref.click();
+    await p.locator('[data-note-render="n"] .env-lemma mjx-container[display]').waitFor();
+    await clickAction(p, '#pdf-item-btn');
+    await p.waitForFunction(() => document.querySelector('iframe')?.contentWindow.didPrint);
+    const print = p.frameLocator('iframe');
+    assert.equal(await print.locator('h1 mjx-assistive-mml').textContent(), 'Z');
+    assert.equal(await print.locator('.rq-math[data-error]').count(), 0);
+    assert.equal(await print.locator('h1 mjx-c').first().evaluate(el =>
+        el.ownerDocument.defaultView.getComputedStyle(el, '::before').content !== 'none'), true);
+    await p.locator('[data-note-action="edit"]').click();
+    await p.locator('button[data-editor-view="split"]').click();
+    const output = p.locator('#composer-preview mjx-container[display] mjx-assistive-mml');
+    await output.waitFor({ state: 'attached' });
+    const first = await output.textContent();
+    assert.match(first, /\(1\)a=b.*\(2\)x=y/);
+    await p.locator('.cm-content').press('Control+Home');
+    await p.keyboard.type('Changed ');
+    await until(async () => (await p.locator('#composer-preview').innerText()).includes('Changed'));
+    assert.equal(await output.textContent(), first);
+    assert.equal(await p.locator('#composer-preview [data-error]').count(), 0);
+    assert.deepEqual(await read(p), before);
+});
+
+test('rendering: prose edits reuse 100 formulas and zoom, copy and diagnostics never touch the draft', async t => {
+    const c = await context(t);
+    const item = { ...problem(), desc: Array.from({ length: 100 }, (_, i) => 'Let $x_{' + i + '}$ be positive.').join('\n') };
+    await seed(c, [item]);
+    const p = await open(c, '?item=a');
+    await p.locator('#edit-problem-btn').click();
+    await p.locator('button[data-editor-view="split"]').click();
+    const all = p.locator('#composer-preview mjx-container');
+    await all.nth(99).waitFor({ state: 'attached' });
+    await p.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedTex = text; } } });
+        window.formulas = [...document.querySelectorAll('#composer-preview mjx-container')];
+        const compile = MathJax.tex2chtmlPromise.bind(MathJax);
+        window.conversions = 0;
+        MathJax.tex2chtmlPromise = (...args) => { window.conversions++; return compile(...args); };
+    });
+    const input = p.locator('.cm-content');
+    await input.press('Control+Home');
+    await p.keyboard.type('New ');
+    await until(async () => (await p.locator('#composer-preview').innerText()).startsWith('New '));
+    assert.equal(await p.evaluate(() => window.formulas.filter(n => n.isConnected).length), 100);
+    assert.equal(await p.evaluate(() => window.conversions), 0);
+    await all.first().click({ button: 'right' });
+    assert.equal(await p.evaluate(() => window.copiedTex), '$x_{0}$');
+    await all.first().click();
+    assert.equal(await p.locator('.math-zoom pre').innerText(), '$x_{0}$');
+    await p.keyboard.press('Escape');
+    await p.locator('dialog.math-zoom').waitFor({ state: 'hidden' });
+    assert.equal(await p.locator('#composer').isVisible(), true);
+    await input.fill('See \\ref{unknown}\n\n$\\unknownMathSymbol{x}$ and $\\frac{x}{y$');
+    await p.locator('#math-issues').waitFor();
+    assert.equal(await p.locator('.cm-lintRange-error').count(), 3);
+    await p.locator('#math-issues').click();
+    assert.match(await p.locator('#toast-stack').innerText(), /Unknown reference/);
+    await input.fill('OK $x$');
+    await until(async () => await p.locator('.cm-lintRange-error').count() === 0);
+    assert.equal((await read(p)).items[0].desc, item.desc);
 });

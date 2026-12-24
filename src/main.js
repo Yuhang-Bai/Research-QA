@@ -21,7 +21,9 @@ import { labels, insertReply, matchingNotes, noteLabel, replyDepth } from './lib
 import { createMarkdownEditor } from './lib/editor.js';
 import { createProblemDirectory } from './lib/directory.js';
 import { contentTags, contentReferences, matchesLibraryFilter } from './lib/notebook.js';
-import { MATHJAX_UNAVAILABLE_EVENT, renderDocument, renderInlineMath, renderPreviewDocument, setRenderedHtml, typesetElement } from './lib/renderer.js';
+import { MATHJAX_UNAVAILABLE_EVENT, createScope, renderDocument, renderInlineMath, renderPreviewDocument,
+    setRenderedHtml, typesetElement, updatePreview, mathErrors, mathStyles } from './lib/renderer.js';
+import { installMathTools } from './lib/math-tools.js';
 
 const LOCAL_DATABASE_KEY = 'rq_v2_local_database';
 const UI_LANGUAGE_KEY = 'rq_v2_language';
@@ -173,7 +175,7 @@ const I18N = {
         confirmImportLegacyOverwrite: 'Importing legacy data will overwrite the current local cache with the old main gist. Continue?',
         toastPdfPopupBlocked: 'The browser blocked the PDF window. Allow pop-ups for this site and try again.',
         backToProblems: 'Back to problems',
-        toastMathJaxUnavailable: 'The math rendering engine failed to load (CDN unreachable). Formulas are shown as source until the page reloads with a working connection.'
+        toastMathJaxUnavailable: 'Could not load the math engine. Showing the source. Reload to retry.'
     },
     zh: {
         documentTitle: 'Research QA',
@@ -321,7 +323,7 @@ const I18N = {
         confirmImportLegacyOverwrite: '导入旧版数据会用旧的主 gist 覆盖当前本地缓存。继续吗？',
         toastPdfPopupBlocked: '浏览器拦截了 PDF 窗口。请允许本站弹出窗口后重试。',
         backToProblems: '返回问题列表',
-        toastMathJaxUnavailable: '数学公式渲染引擎加载失败（CDN 无法访问）。在网络恢复并刷新页面前，公式将以源码形式显示。'
+        toastMathJaxUnavailable: '公式引擎加载失败，暂时显示源码。请刷新页面重试。'
     }
 };
 
@@ -499,23 +501,6 @@ function formatDate(dateString) {
     }
 }
 
-function pruneMap(map, maxSize) {
-    while (map.size > maxSize) {
-        const firstKey = map.keys().next().value;
-        map.delete(firstKey);
-    }
-}
-
-function hashString(value) {
-    let hash = 2166136261;
-    const text = String(value || '');
-    for (let index = 0; index < text.length; index += 1) {
-        hash ^= text.charCodeAt(index);
-        hash = Math.imul(hash, 16777619);
-    }
-    return (hash >>> 0).toString(36);
-}
-
 class ResearchQaApp {
     constructor() {
         const initialRoute = this.readRouteFromLocation();
@@ -573,9 +558,8 @@ class ResearchQaApp {
         this.listDragFrame = 0;
         this.pendingNoteDragPreview = null;
         this.noteDragFrame = 0;
-        this.renderCache = {
-            noteBodies: new Map()
-        };
+        this.noteBodies = new Map();
+        this.previewVersion = 0;
         this.lastListHtml = '';
         this.lastDetailTitleKey = '';
         this.lastProblemRenderKey = '';
@@ -699,6 +683,7 @@ class ResearchQaApp {
         });
         this.research = new ResearchTools(this);
         this.drafting = new ProblemDrafting(this);
+        installMathTools(this);
         this.editor = createMarkdownEditor({
             host: this.elements.editorHost,
             placeholderText: 'Markdown / LaTeX',
@@ -832,6 +817,7 @@ class ResearchQaApp {
 
         if (rerender) {
             this.renderAll();
+            if (this.composerState.open) this.scheduleComposerPreview(this.editor.getValue(), true);
         }
     }
 
@@ -958,7 +944,7 @@ class ResearchQaApp {
             if (outline) document.getElementById(outline.dataset.outlineTarget)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
         });
         document.addEventListener('keydown', event => {
-            if (event.defaultPrevented || this.research.dialog.open) return;
+            if (event.defaultPrevented || this.research.dialog.open || document.querySelector('.math-zoom[open]')) return;
             if (this.drafting.dialog.open) {
                 if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') event.preventDefault();
                 return;
@@ -2306,7 +2292,8 @@ class ResearchQaApp {
         try {
             await this.persistCurrentItem();
             if (this.currentId !== itemId) return;
-            // The drag preview already moved the rendered DOM, including MathJax.
+            // Recompute targets and numbers only when order matters.
+            if (this.readScope?.global.size || orderedNotes.some(n => /\\begin\{/.test(n.text))) this.renderDetail();
             this.research.progress();
             this.renderContext();
             this.elements.heroUpdated.textContent = this.text('updatedAt', { date: formatDate(this.currentItem.date) });
@@ -2478,7 +2465,7 @@ class ResearchQaApp {
             link.title = this.literal('Latest marked note: ', '最新标记的笔记：') + noteLabel(marker);
             progress = link.outerHTML;
         }
-        const math = title.includes('$') || title.includes('\\(') || title.includes('\\[');
+        const math = /\$|\\(?:\(|\[|begin\{)/.test(title);
         return `<article class="problem-row ${active ? 'active' : ''} ${archived ? 'trash' : ''} ${entry.isPinned && !archived ? 'row-pinned' : ''}" data-item-id="${id}"${draggable}>
             <a class="problem-row-link" href="${url}" title="${escapeHtml(title)}" ${active ? 'aria-current="page"' : ''}>
                 <span class="problem-icon" aria-hidden="true">${problemEmblem(entry.id)}</span>
@@ -2554,6 +2541,8 @@ class ResearchQaApp {
             setRenderedHtml(this.elements.detailTitle, { html: '' });
             this.lastDetailTitleKey = '';
             this.lastProblemRenderKey = '';
+            this.readScope = null;
+            this.noteBodies.clear();
             this.elements.emptyState.classList.remove('hidden');
             this.elements.detailView.classList.add('hidden');
             return;
@@ -2621,11 +2610,17 @@ class ResearchQaApp {
             ? this.text('detailTrashSubtitle')
             : this.text('detailProblemSubtitle');
         const preamble = this.research.preamble();
+        const scope = createScope(this.currentItem, 'read', this.readScope);
+        const scopeChanged = !this.readScope || scope.docs.size !== this.readScope.docs.size ||
+            [...scope.docs].some(([key, doc]) => doc !== this.readScope.docs.get(key));
+        if (scopeChanged || this.readPreamble !== preamble) this.noteBodies.clear();
+        this.readScope = scope;
+        this.readPreamble = preamble;
         const detailTitleKey = [activeLanguage, title, preamble].join('\u0001');
-        if (this.lastDetailTitleKey !== detailTitleKey) {
+        if (scopeChanged || this.lastDetailTitleKey !== detailTitleKey) {
             this.lastDetailTitleKey = detailTitleKey;
             setRenderedHtml(this.elements.detailTitle, {
-                html: renderInlineMath(title, { preamble })
+                html: renderInlineMath(title, { preamble, scope })
             });
             typesetElement(this.elements.detailTitle);
         }
@@ -2644,9 +2639,9 @@ class ResearchQaApp {
             preamble,
             this.currentItem.desc
         ].join('\u0001');
-        if (this.lastProblemRenderKey !== problemRenderKey) {
+        if (scopeChanged || this.lastProblemRenderKey !== problemRenderKey) {
             this.lastProblemRenderKey = problemRenderKey;
-            const problemHtml = renderDocument(this.currentItem.desc, { preamble });
+            const problemHtml = renderDocument(this.currentItem.desc, { preamble, scope });
             setRenderedHtml(this.elements.problemRender, problemHtml);
             this.research.connect(this.elements.problemRender);
             typesetElement(this.elements.problemRender);
@@ -2712,7 +2707,7 @@ class ResearchQaApp {
             const parent = byId.get(note.replyTo);
             const action = (name, label, style = 'soft') =>
                 `<button class="pill-btn ${style}" data-note-action="${name}" data-note-id="${id}" title="${label}" aria-label="${label}" ${name === 'toggle' ? `aria-expanded="${expanded}"` : ''}>${icon(name)}${name === 'toggle' ? `<span>${label}</span>` : ''}</button>`;
-            const title = note.title ? `<strong class="note-title">${renderInlineMath(note.title, { preamble: this.research.preamble() })}</strong>` : '';
+            const title = note.title ? `<strong class="note-title">${renderInlineMath(note.title, { preamble: this.research.preamble(), scope: this.readScope, key: note.id })}</strong>` : '';
             const reply = parent ? this.research.link(this.currentItem, parent, '↳ ' + noteLabel(parent), 'reply-parent').outerHTML : '';
             const handle = canReorder ? `<button class="note-drag-handle" type="button" data-note-drag-handle title="${this.literal('Drag to reorder', '拖动排序')}" aria-label="${this.literal('Drag to reorder', '拖动排序')}">${icon('drag')}</button>` : '';
             return `
@@ -2784,28 +2779,13 @@ class ResearchQaApp {
     }
 
     getCachedNoteRender(note, expanded) {
-        const preamble = this.research.preamble();
-        const source = note.text || '';
-        const mode = expanded ? 'full' : 'preview';
-        const cacheKey = [
-            mode,
-            activeLanguage,
-            note.id,
-            note.date,
-            source.length,
-            hashString(preamble),
-            hashString(source)
-        ].join('\u0001');
-        const cached = this.renderCache.noteBodies.get(cacheKey);
-        if (cached) {
-            return cached;
-        }
-
-        const rendered = expanded
-            ? renderDocument(source, { preamble })
-            : renderPreviewDocument(source, { preamble, length: 300, emptyText: 'No content yet.' });
-        this.renderCache.noteBodies.set(cacheKey, rendered);
-        pruneMap(this.renderCache.noteBodies, 120);
+        const cacheKey = JSON.stringify([note.id, expanded, activeLanguage]);
+        if (this.noteBodies.has(cacheKey)) return this.noteBodies.get(cacheKey);
+        const options = { preamble: this.research.preamble(), scope: this.readScope, key: note.id };
+        const rendered = expanded ? renderDocument(note.text, options) : renderPreviewDocument(note.text,
+            { ...options, length: 300, emptyText: this.literal('No content yet.', '暂无内容。') });
+        this.noteBodies.set(cacheKey, rendered);
+        if (this.noteBodies.size > 120) this.noteBodies.delete(this.noteBodies.keys().next().value);
         return rendered;
     }
 
@@ -2930,6 +2910,10 @@ class ResearchQaApp {
         if (!discard && this.hasUnsavedComposer() && !window.confirm(this.literal('Discard the unsaved draft?', '放弃尚未保存的草稿？'))) return false;
         this.drafting.reset();
         this.research.finishDraft();
+        this.previewVersion++;
+        this.previewScope = null;
+        this.paragraphs = null;
+        document.getElementById('math-issues').hidden = true;
         this.composerState = { open: false, kind: 'problem', noteId: null };
         this.elements.workspace.classList.remove('composer-open');
         this.elements.composer.classList.add('hidden');
@@ -2938,27 +2922,55 @@ class ResearchQaApp {
     }
 
     scheduleComposerPreview(value, immediate = false) {
-        if (this.previewTimer) {
-            window.clearTimeout(this.previewTimer);
-        }
-
-        if (this.editorView === 'source') return;
-        const renderNow = () => {
-            if (!this.composerState.open) return;
-            const preamble = this.research.preamble(this.composerState.kind === 'problem'
-                ? this.elements.composerPreambleInput.value : undefined);
-            const rendered = renderDocument(value, { preamble });
-            setRenderedHtml(this.elements.composerPreview, rendered);
-            this.research.connect(this.elements.composerPreview);
-            typesetElement(this.elements.composerPreview);
+        clearTimeout(this.previewTimer);
+        const version = ++this.previewVersion;
+        const current = () => version === this.previewVersion && this.composerState.open;
+        const button = document.getElementById('math-issues');
+        button.hidden = true;
+        const renderNow = async () => {
+            if (!current() || !this.currentItem) return;
+            const problem = this.composerState.kind === 'problem';
+            const preamble = this.research.preamble(problem ? this.elements.composerPreambleInput.value : undefined);
+            const key = problem ? null : this.composerState.noteId || 'draft-' + version;
+            // Work on a detached list: previewing a reply must not insert it into the notebook.
+            const item = { ...this.currentItem, answers: [...this.currentItem.answers] };
+            if (problem) item.desc = value;
+            else {
+                const index = item.answers.findIndex(note => note.id === key);
+                if (index < 0) insertReply(item.answers, { id: key, text: value, replyTo: this.composerState.replyTo });
+                else item.answers[index] = { ...item.answers[index], text: value };
+            }
+            const scope = createScope(item, 'preview', this.previewScope);
+            this.previewScope = scope;
+            const rendered = renderDocument(value, { scope, key, preamble, paragraphs: this.paragraphs ??= new Map() });
+            if (this.editorView !== 'source') {
+                updatePreview(this.elements.composerPreview, rendered);
+                this.research.connect(this.elements.composerPreview);
+                await typesetElement(this.elements.composerPreview);
+            }
+            if (!current()) return;
+            const errors = await mathErrors(rendered.formulas, preamble, current);
+            if (!current()) return;
+            const issues = [...rendered.issues, ...errors].sort((a, b) => a.from - b.from);
+            this.editor.diagnose(issues, this.language);
+            if (!issues.length) return;
+            let next = 0;
+            const message = issue => this.literal(issue.en, issue.zh);
+            button.hidden = false;
+            button.textContent = this.literal('Issues: ', '错误：') + issues.length;
+            button.title = message(issues[0]);
+            button.onclick = () => {
+                if (!current()) return;
+                if (this.editorView === 'preview') this.setEditorView('source');
+                const issue = issues[next];
+                this.editor.locate(issue.from);
+                this.toast(message(issue), 'error');
+                next = (next + 1) % issues.length;
+                button.title = message(issues[next]);
+            };
         };
-
-        if (immediate) {
-            renderNow();
-            return;
-        }
-
-        this.previewTimer = window.setTimeout(renderNow, 180);
+        if (immediate) renderNow();
+        else this.previewTimer = window.setTimeout(renderNow, this.editorView === 'source' ? 450 : 140);
     }
 
     async saveComposer() {
@@ -3359,29 +3371,26 @@ class ResearchQaApp {
         }
     }
 
-    buildPrintableProblemDocument(item) {
-        const title = escapeHtml(item.title || this.text('defaultUntitledProblem'));
-        const statementHtml = renderDocument(item.desc || '', { preamble: this.research.preamble(item.preamble) });
-        const notes = Array.isArray(item.answers) ? item.answers : [];
-        const notesHtml = notes.length
-            ? notes.map((note) => `
-                <article class="print-note">
-                    ${note.title ? `<h3>${renderInlineMath(note.title, { preamble: this.research.preamble(item.preamble) })}</h3>` : ''}
-                    <div class="print-note-meta">${escapeHtml(formatDate(note.date))}</div>
-                    <div class="rich-text">${renderDocument(note.text || '', { preamble: this.research.preamble(item.preamble) }).html}</div>
-                </article>
-            `).join('')
-            : `<p class="print-empty">${escapeHtml(this.text('noNotesTitle'))}</p>`;
-
+    buildPrintableProblemDocument(item, singleNote = null) {
+        const preamble = this.research.preamble(item.preamble);
+        const scope = createScope(item, 'print');
+        const options = { preamble, scope };
+        const title = item.title || this.text('defaultUntitledProblem');
+        const notes = singleNote ? [singleNote] : item.answers || [];
+        const notesHtml = notes.map(note => {
+            const local = { ...options, key: note.id };
+            return `<article class="print-note">
+                ${note.title ? `<h3>${renderInlineMath(note.title, local)}</h3>` : ''}
+                <div class="print-note-meta">${escapeHtml(formatDate(note.date))}</div>
+                <div class="rich-text">${renderDocument(note.text, local).html}</div>
+            </article>`;
+        }).join('') || `<p class="print-empty">${escapeHtml(this.text('noNotesTitle'))}</p>`;
         return `<!DOCTYPE html>
 <html lang="${this.language === 'zh' ? 'zh-CN' : 'en'}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${title}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=STIX+Two+Text:wght@400;500;600&display=swap" rel="stylesheet">
+    <title>${escapeHtml(title)}</title>
     <style>
         :root {
             color-scheme: light;
@@ -3460,192 +3469,29 @@ class ResearchQaApp {
         .rich-text img {
             max-width: 100%;
         }
+        .env-block { padding: 10px; margin: 12px 0; border-left: 2px solid var(--accent); }
+        .env-title { font-weight: bold; }
+        .math-display { display: block; break-inside: avoid; }
+        .rich-text { overflow-wrap: anywhere; }
+        pre { white-space: pre-wrap; }
     </style>
-    <script>
-        window.MathJax = {
-            loader: { load: ['[tex]/physics', '[tex]/mhchem', '[tex]/color', '[tex]/cancel', '[tex]/boldsymbol'] },
-            tex: {
-                packages: { '[+]': ['physics', 'mhchem', 'color', 'cancel', 'boldsymbol'] },
-                inlineMath: [['$', '$'], ['\\\\(', '\\\\)']],
-                displayMath: [['$$', '$$'], ['\\\\[', '\\\\]']],
-                processEscapes: true,
-                tags: 'ams'
-            },
-            startup: { typeset: false }
-        };
-    </script>
-    <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
 </head>
 <body>
     <main>
         <header class="print-header">
-            <div class="print-kicker">${escapeHtml(this.text('heroProblem'))}</div>
-            <h1>${title}</h1>
-            <div class="print-meta">${escapeHtml(this.text('updatedAt', { date: formatDate(item.date) }))}</div>
+            <div class="print-kicker">${escapeHtml(this.text(singleNote ? 'researchNote' : 'heroProblem'))}</div>
+            <h1>${renderInlineMath(title, options)}</h1>
+            <div class="print-meta">${escapeHtml(this.text('updatedAt', { date: formatDate((singleNote || item).date) }))}</div>
         </header>
-        <section class="print-section">
+        ${singleNote ? '' : `<section class="print-section">
             <h2>${escapeHtml(this.text('statement'))}</h2>
-            <div class="rich-text">${statementHtml.html}</div>
-        </section>
+            <div class="rich-text">${renderDocument(item.desc, options).html}</div>
+        </section>`}
         <section class="print-section">
-            <h2>${escapeHtml(this.text('researchNotes'))}</h2>
+            <h2>${escapeHtml(this.text(singleNote ? 'researchNote' : 'researchNotes'))}</h2>
             ${notesHtml}
         </section>
     </main>
-    <script>
-        async function waitForMathJax() {
-            const deadline = Date.now() + 6000;
-            while (Date.now() < deadline) {
-                if (window.MathJax && window.MathJax.startup && window.MathJax.startup.promise) {
-                    await window.MathJax.startup.promise;
-                    if (window.MathJax.typesetPromise) {
-                        await window.MathJax.typesetPromise();
-                    }
-                    return;
-                }
-                await new Promise((resolve) => setTimeout(resolve, 60));
-            }
-        }
-
-        window.addEventListener('load', async () => {
-            await waitForMathJax();
-            window.focus();
-            setTimeout(() => window.print(), 120);
-        });
-
-        window.addEventListener('afterprint', () => window.close());
-    </script>
-</body>
-</html>`;
-    }
-
-    buildPrintableNoteDocument(item, note) {
-        const problemTitle = escapeHtml(item.title || this.text('defaultUntitledProblem'));
-        const documentTitle = escapeHtml(`${item.title || this.text('defaultUntitledProblem')} - ${this.text('researchNote')}`);
-        const noteHtml = renderDocument(note.text || '', { preamble: this.research.preamble(item.preamble) });
-
-        return `<!DOCTYPE html>
-<html lang="${this.language === 'zh' ? 'zh-CN' : 'en'}">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${documentTitle}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=STIX+Two+Text:wght@400;500;600&display=swap" rel="stylesheet">
-    <style>
-        :root {
-            color-scheme: light;
-            --ink: #201913;
-            --muted: #675c50;
-            --line: rgba(94, 76, 56, 0.18);
-            --accent: #0f766e;
-            --paper: #fffdf9;
-        }
-        @page {
-            size: A4;
-            margin: 15mm;
-        }
-        * {
-            box-sizing: border-box;
-        }
-        body {
-            margin: 0;
-            font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
-            color: var(--ink);
-            background: var(--paper);
-        }
-        main {
-            max-width: 920px;
-            margin: 0 auto;
-            padding: 28px 12px 36px;
-        }
-        h1, h2 {
-            margin: 0;
-            font-family: "STIX Two Text", Georgia, serif;
-            font-weight: 600;
-        }
-        .print-header {
-            border-bottom: 1px solid var(--line);
-            padding-bottom: 18px;
-            margin-bottom: 24px;
-        }
-        .print-kicker {
-            font-size: 12px;
-            letter-spacing: 0.14em;
-            text-transform: uppercase;
-            color: var(--accent);
-            margin-bottom: 10px;
-        }
-        .print-meta {
-            margin-top: 10px;
-            color: var(--muted);
-            font-size: 14px;
-        }
-        .print-section {
-            margin-top: 28px;
-        }
-        .print-section h2 {
-            font-size: 24px;
-            margin-bottom: 14px;
-        }
-        .rich-text {
-            line-height: 1.75;
-        }
-        .rich-text img {
-            max-width: 100%;
-        }
-    </style>
-    <script>
-        window.MathJax = {
-            loader: { load: ['[tex]/physics', '[tex]/mhchem', '[tex]/color', '[tex]/cancel', '[tex]/boldsymbol'] },
-            tex: {
-                packages: { '[+]': ['physics', 'mhchem', 'color', 'cancel', 'boldsymbol'] },
-                inlineMath: [['$', '$'], ['\\\\(', '\\\\)']],
-                displayMath: [['$$', '$$'], ['\\\\[', '\\\\]']],
-                processEscapes: true,
-                tags: 'ams'
-            },
-            startup: { typeset: false }
-        };
-    </script>
-    <script async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
-</head>
-<body>
-    <main>
-        <header class="print-header">
-            <div class="print-kicker">${escapeHtml(this.text('researchNote'))}</div>
-            <h1>${problemTitle}</h1>
-            <div class="print-meta">${escapeHtml(this.text('updatedAt', { date: formatDate(note.date) }))}</div>
-        </header>
-        <section class="print-section">
-            <h2>${renderInlineMath(note.title || this.text('researchNote'), { preamble: this.research.preamble(item.preamble) })}</h2>
-            <div class="rich-text">${noteHtml.html}</div>
-        </section>
-    </main>
-    <script>
-        async function waitForMathJax() {
-            const deadline = Date.now() + 6000;
-            while (Date.now() < deadline) {
-                if (window.MathJax && window.MathJax.startup && window.MathJax.startup.promise) {
-                    await window.MathJax.startup.promise;
-                    if (window.MathJax.typesetPromise) {
-                        await window.MathJax.typesetPromise();
-                    }
-                    return;
-                }
-                await new Promise((resolve) => setTimeout(resolve, 60));
-            }
-        }
-
-        window.addEventListener('load', async () => {
-            await waitForMathJax();
-            window.focus();
-            setTimeout(() => window.print(), 120);
-        });
-
-        window.addEventListener('afterprint', () => window.close());
-    </script>
 </body>
 </html>`;
     }
@@ -3653,21 +3499,38 @@ class ResearchQaApp {
     printHtmlDocument(html) {
         const frame = document.createElement('iframe');
         frame.setAttribute('aria-hidden', 'true');
-        frame.style.position = 'fixed';
-        frame.style.right = '0';
-        frame.style.bottom = '0';
-        frame.style.width = '0';
-        frame.style.height = '0';
-        frame.style.opacity = '0';
-        frame.style.pointerEvents = 'none';
-        frame.style.border = '0';
-        const cleanup = () => frame.remove();
-        frame.addEventListener('load', () => {
-            frame.contentWindow?.addEventListener('afterprint', cleanup, { once: true });
+        frame.style.cssText = 'position:fixed;left:-200vw;top:0;width:180mm;height:260mm;border:0;pointer-events:none';
+        frame.addEventListener('load', async () => {
+            const doc = frame.contentDocument;
+            const win = frame.contentWindow;
+            try {
+                await typesetElement(doc.body);
+                if (doc.querySelector('.rq-math:not([data-typeset]),.rq-math[data-error]')) {
+                    if (!window.confirm(this.literal('Some formulas could not be typeset. Print anyway?', '部分公式未能排版，仍要打印吗？'))) {
+                        frame.remove();
+                        return;
+                    }
+                }
+                const css = doc.createElement('style');
+                css.textContent = mathStyles();
+                doc.head.append(css);
+                await doc.fonts.ready;
+                for (const math of doc.querySelectorAll('.math-display')) {
+                    if (math.scrollWidth > math.clientWidth && math.clientWidth) {
+                        math.firstElementChild?.style.setProperty('zoom', String(math.clientWidth / math.scrollWidth));
+                    }
+                }
+                win.addEventListener('afterprint', () => frame.remove(), { once: true });
+                win.focus();
+                win.print();
+                window.setTimeout(() => frame.remove(), 60000);
+            } catch (error) {
+                frame.remove();
+                this.toast(error.message, 'error');
+            }
         }, { once: true });
-        document.body.appendChild(frame);
         frame.srcdoc = html;
-        window.setTimeout(cleanup, 60000);
+        document.body.appendChild(frame);
     }
 
     exportCurrentItemPdf() {
@@ -3688,7 +3551,7 @@ class ResearchQaApp {
             return;
         }
 
-        this.printHtmlDocument(this.buildPrintableNoteDocument(this.currentItem, note));
+        this.printHtmlDocument(this.buildPrintableProblemDocument(this.currentItem, note));
     }
 
     openConfigModal() {
