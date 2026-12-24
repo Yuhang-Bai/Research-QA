@@ -14,7 +14,8 @@ import { acknowledgeSync, commitDatabase, getValue, readDatabaseState, replaceFr
 import { createMainDatabase, createSharedItem, fetchMainDatabase, fetchSharedItem, saveMainDatabase, saveSharedItem } from './data/gist.js';
 import { noteFields, parseWorkspaceSnapshot, problemFlags, serializeWorkspaceSnapshot } from './data/workspace.js';
 import { sameValue } from './data/merge.js';
-import { icon, latestMarker, problemEmblem, setupDesk, shortDate, sortDirectory, translateDesk } from './lib/desk.js';
+import { icon, latestMarker, setupDesk, shortDate, sortDirectory, translateDesk } from './lib/desk.js';
+import { createWritingDesk } from './lib/writing.js';
 import { ResearchTools } from './lib/research-tools.js';
 import { ProblemDrafting } from './lib/problem-drafting.js';
 import { labels, insertReply, matchingNotes, noteLabel, replyDepth } from './lib/research.js';
@@ -687,9 +688,11 @@ class ResearchQaApp {
         this.editor = createMarkdownEditor({
             host: this.elements.editorHost,
             placeholderText: 'Markdown / LaTeX',
+            shortcut: name => this.writing.snippets.get(name),
             onChange: (value) => { this.scheduleComposerPreview(value); this.research.changed(); },
-            onCursor: () => this.research.previewFormula()
+            onCursor: () => { this.research.previewFormula(); this.writing?.followCursor(); }
         });
+        this.writing = createWritingDesk(this);
     }
 
     get databaseCacheKey() {
@@ -769,6 +772,7 @@ class ResearchQaApp {
         this.elements.composerTitleLabel.textContent = this.text('titleLabel');
         this.elements.composerTitleInput.placeholder = this.text('titlePlaceholder');
         this.elements.composerPreambleLabel.textContent = this.text('preambleLabel');
+        this.elements.composerPreambleInput.placeholder = this.text('preambleLabel') + ': \\def\\R{\\mathbb{R}}';
         this.elements.sourceCaption.textContent = this.text('source');
         this.elements.previewCaption.textContent = this.text('preview');
         this.elements.cancelComposerButton.textContent = this.text('cancel');
@@ -893,10 +897,12 @@ class ResearchQaApp {
         this.directory.setOpen(open);
     }
 
-    setEditorView(view) {
+    setEditorView(view, remember = true) {
+        if (remember) this.writing.rememberView(view);
         this.editorView = view;
         this.elements.composer.dataset.editorView = view;
-        if (view !== 'source') this.scheduleComposerPreview(this.editor.getValue(), true);
+        this.writing.viewChanged();
+        this.scheduleComposerPreview(this.editor.getValue(), true);
         this.research.previewFormula();
         document.querySelectorAll('button[data-editor-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.editorView === view)));
     }
@@ -944,7 +950,7 @@ class ResearchQaApp {
             if (outline) document.getElementById(outline.dataset.outlineTarget)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
         });
         document.addEventListener('keydown', event => {
-            if (event.defaultPrevented || this.research.dialog.open || document.querySelector('.math-zoom[open]')) return;
+            if (event.defaultPrevented || this.research.dialog.open || document.querySelector('.math-zoom[open], #snippet-dialog[open]')) return;
             if (this.drafting.dialog.open) {
                 if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') event.preventDefault();
                 return;
@@ -954,6 +960,7 @@ class ResearchQaApp {
                 if (!this.elements.authScreen.classList.contains('hidden')) return;
                 if (!this.elements.configModal.classList.contains('hidden')) { this.closeConfigModal(); return; }
                 if (this.elements.workspace.classList.contains('library-open')) { this.setLibraryOpen(false); return; }
+                if (this.writing.exitFocus()) { event.preventDefault(); return; }
                 if (this.contextVisible) { this.contextVisible = false; this.renderContext(); return; }
                 const menus = [...document.querySelectorAll('details[open]')];
                 if (menus.length) { menus.forEach(menu => { menu.open = false; }); return; }
@@ -1031,6 +1038,9 @@ class ResearchQaApp {
                 }
                 if (listAction.dataset.listAction === 'pin') {
                     this.togglePinById(listAction.dataset.itemId);
+                }
+                if (listAction.dataset.listAction === 'delete') {
+                    this.deleteItemById(listAction.dataset.itemId, { prompt: true });
                 }
                 if (listAction.dataset.listAction === 'solve' || listAction.dataset.listAction === 'paper') {
                     this.toggleCompletion(listAction.dataset.itemId, listAction.dataset.listAction);
@@ -2377,7 +2387,7 @@ class ResearchQaApp {
         const listHtml = `
             <div class="directory-columns">
                 <span>${trash ? this.text('viewTrash') : this.literal('Problem', '问题标题')}</span>
-                <span>${trash ? '' : this.literal('Problem & paper', '解题与论文')}</span>
+                <span class="completion-headings"><span>${trash ? '' : this.literal('Solved', '解题')}</span><span>${trash ? '' : this.literal('Paper', '论文')}</span></span>
                 <span>${trash ? '' : this.literal('Note progress', '笔记进展')}</span>
                 <span>${this.literal('Notes', '笔记')}</span>
                 <span>${trash ? this.literal('Deleted', '删除时间') : this.literal('Updated', '最近更新')}</span>
@@ -2407,17 +2417,14 @@ class ResearchQaApp {
     updateCompletionButton(button, item) {
         const paper = button.dataset.listAction === 'paper';
         const done = paper ? item.paperCompleted : item.isSolved;
-        const text = paper
-            ? (done ? this.literal('Paper done', '论文已完成') : this.literal('Paper pending', '论文未完成'))
-            : (done ? this.literal('Solved', '已解决') : this.literal('Unsolved', '未解决'));
-        if (button.textContent === text) return;
+        if (button.getAttribute('aria-pressed') === String(done) && button.lang === activeLanguage) return;
+        button.lang = activeLanguage;
         const label = paper ? this.literal('Paper finished', '论文已完成') : this.literal('Problem solved', '问题已解决');
         button.setAttribute('aria-pressed', String(done));
         button.setAttribute('aria-label', label + ': ' + item.title);
         button.title = paper
             ? (done ? this.literal('Mark paper as unfinished', '标为论文未完成') : this.literal('Mark paper as finished', '标为论文已完成'))
             : (done ? this.literal('Mark as unsolved', '标为未解决') : this.literal('Mark as solved', '标为已解决'));
-        button.textContent = text;
     }
 
     getItemTags(item) {
@@ -2468,7 +2475,6 @@ class ResearchQaApp {
         const math = /\$|\\(?:\(|\[|begin\{)/.test(title);
         return `<article class="problem-row ${active ? 'active' : ''} ${archived ? 'trash' : ''} ${entry.isPinned && !archived ? 'row-pinned' : ''}" data-item-id="${id}"${draggable}>
             <a class="problem-row-link" href="${url}" title="${escapeHtml(title)}" ${active ? 'aria-current="page"' : ''}>
-                <span class="problem-icon" aria-hidden="true">${problemEmblem(entry.id)}</span>
                 <span class="problem-row-text"><h3${math ? ' data-title-math' : ''}>${math ? renderInlineMath(title, { preamble }) : escapeHtml(title)}</h3>${badge ? `<span class="row-secondary">${badge}</span>` : ''}</span>
             </a>
             <div class="row-info">
@@ -2483,6 +2489,7 @@ class ResearchQaApp {
             <div class="problem-row-actions">
                 ${!archived ? action('pin', entry.isPinned ? this.text('unpin') : this.text('pin'), 'pin') : ''}
                 ${action('open-tab', this.literal('Open in new tab', '在新标签页打开'), 'open')}
+                ${!archived ? action('delete', this.text('delete'), 'delete') : ''}
             </div>
             ${hits ? `<div class="note-results">${hits}</div>` : ''}
         </article>`;
@@ -2558,7 +2565,6 @@ class ResearchQaApp {
 
         this.elements.emptyState.classList.add('hidden');
         this.elements.detailView.classList.remove('hidden');
-        document.getElementById('problem-emblem').innerHTML = problemEmblem(this.currentItem.id);
 
         if (this.viewMode === 'trash' && this.currentSummary?.type === 'note') {
             this.lastDetailTitleKey = '';
@@ -2715,7 +2721,7 @@ class ResearchQaApp {
                     <div class="note-card-head">
                         <div class="note-card-meta">
                             ${handle}${tag(note.category)}${tag(note.stage)}
-                            <time datetime="${escapeHtml(note.date)}">${formatDate(note.date)}</time>
+                            <time title="${escapeHtml(formatDate(note.date))}" datetime="${escapeHtml(note.date)}">${shortDate(note.date)}</time>
                         </div>
                         <div class="note-toolbar">
                             ${action('toggle', this.text(expanded ? 'collapse' : 'expand'))}
@@ -2855,20 +2861,12 @@ class ResearchQaApp {
         if (this.composerState.open && !this.closeComposer()) return;
 
         this.composerState = { open: true, kind: 'problem', noteId: null };
-        this.elements.workspace.classList.add('composer-open');
-        this.elements.composer.classList.remove('hidden');
-        this.setEditorView('source');
         this.refreshComposerChrome();
         this.elements.composerTitleField.classList.remove('hidden');
         this.elements.composerPreambleField.classList.remove('hidden');
         this.elements.composerTitleInput.value = this.currentItem.title;
         this.elements.composerPreambleInput.value = this.currentItem.preamble;
-        this.editor.setValue(this.currentItem.desc);
-        this.scheduleComposerPreview(this.currentItem.desc, true);
-        this.refreshDraftStatus();
-        this.renderList();
-        // A deferred focus can steal a field the user selects after opening.
-        this.editor.focus();
+        this.startWriting(this.currentItem.desc);
     }
 
     openNoteEditor(noteId = null, options = {}) {
@@ -2881,18 +2879,22 @@ class ResearchQaApp {
         this.composerState = { open: true, kind: 'note', noteId, replyTo: note?.replyTo || options.replyTo };
         document.getElementById('note-category').value = note?.category || options.category || '';
         document.getElementById('note-stage').value = note?.stage || options.stage || '';
-        this.elements.workspace.classList.add('composer-open');
-        this.elements.composer.classList.remove('hidden');
-        this.setEditorView('source');
         this.refreshComposerChrome();
         this.elements.composerTitleField.classList.remove('hidden');
         this.elements.composerPreambleField.classList.add('hidden');
         this.elements.composerTitleInput.value = note?.title || '';
-        this.editor.setValue(note ? note.text : '');
-        this.scheduleComposerPreview(note ? note.text : '', true);
+        this.startWriting(note?.text || '');
+    }
+
+    startWriting(source) {
+        this.elements.workspace.classList.add('composer-open');
+        this.elements.composer.classList.remove('hidden');
+        this.directory.editing(true);
+        this.editor.setValue(source);
+        this.writing.open();
         this.refreshDraftStatus();
         this.renderList();
-        this.editor.focus();
+        if (this.editorView !== 'preview') this.editor.focus();
     }
 
     hasUnsavedComposer() {
@@ -2910,6 +2912,7 @@ class ResearchQaApp {
         if (!discard && this.hasUnsavedComposer() && !window.confirm(this.literal('Discard the unsaved draft?', '放弃尚未保存的草稿？'))) return false;
         this.drafting.reset();
         this.research.finishDraft();
+        this.writing.close();
         this.previewVersion++;
         this.previewScope = null;
         this.paragraphs = null;
@@ -2917,6 +2920,7 @@ class ResearchQaApp {
         this.composerState = { open: false, kind: 'problem', noteId: null };
         this.elements.workspace.classList.remove('composer-open');
         this.elements.composer.classList.add('hidden');
+        this.directory.editing(false);
         this.refreshDraftStatus();
         return true;
     }
@@ -2946,7 +2950,9 @@ class ResearchQaApp {
             if (this.editorView !== 'source') {
                 updatePreview(this.elements.composerPreview, rendered);
                 this.research.connect(this.elements.composerPreview);
+                this.writing.mapPreview(rendered);
                 await typesetElement(this.elements.composerPreview);
+                if (current()) this.writing.measured();
             }
             if (!current()) return;
             const errors = await mathErrors(rendered.formulas, preamble, current);

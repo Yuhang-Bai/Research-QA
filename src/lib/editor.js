@@ -4,7 +4,7 @@ import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { history, defaultKeymap, historyKeymap } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { markdown } from '@codemirror/lang-markdown';
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, hasNextSnippetField, snippet } from '@codemirror/autocomplete';
 import { languages } from '@codemirror/language-data';
 import { setDiagnostics } from '@codemirror/lint';
 
@@ -64,10 +64,22 @@ const editorTheme = EditorView.theme({
     }
 });
 
-export function createMarkdownEditor({ host, initialValue = '', placeholderText = '', onChange, onCursor }) {
+export function createMarkdownEditor({ host, initialValue = '', placeholderText = '', onChange, onCursor, shortcut }) {
+    function expandShortcut(editor) {
+        const { state } = editor;
+        const { from, empty } = state.selection.main;
+        if (!empty || editor.composing || state.selection.ranges.length !== 1 || hasNextSnippetField(state)) return false;
+        const prefix = state.sliceDoc(Math.max(0, from - 26), from);
+        const word = prefix.match(/(?:^|[^\\\w-])([a-zA-Z][\w-]{0,23})$/)?.[1];
+        const template = word && shortcut?.(word);
+        if (!template || /\w/.test(state.sliceDoc(from, from + 1))) return false;
+        snippet(template)(editor, { label: word }, from - word.length, from);
+        return true;
+    }
     const createState = doc => EditorState.create({
         doc,
         extensions: [
+            keymap.of([{ key: 'Tab', run: expandShortcut }]),
             basicSetup,
             history(),
             keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, ...closeBracketsKeymap, ...completionKeymap]),
@@ -93,6 +105,17 @@ export function createMarkdownEditor({ host, initialValue = '', placeholderText 
     });
 
     return {
+        scrollDOM: view.scrollDOM,
+        get document() { return view.state.doc; },
+        topAt(position) {
+            return view.lineBlockAt(position).top + view.documentPadding.top;
+        },
+        measure() { view.requestMeasure(); },
+        insertTemplate(template) {
+            const { from, to } = view.state.selection.main;
+            snippet(template)(view, { label: 'template' }, from, to);
+            view.focus();
+        },
         getValue() {
             return view.state.doc.toString();
         },
@@ -101,8 +124,8 @@ export function createMarkdownEditor({ host, initialValue = '', placeholderText 
                 from, to, message: language === 'zh' ? zh : en, severity: 'error'
             }))));
         },
-        locate(position) {
-            view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: 'center' }) });
+        locate(position, end = position) {
+            view.dispatch({ selection: { anchor: end, head: position }, effects: EditorView.scrollIntoView(position, { y: 'center' }) });
             view.focus();
         },
         setValue(nextValue) {

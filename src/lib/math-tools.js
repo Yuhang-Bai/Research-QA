@@ -106,6 +106,7 @@ export function installMathTools(app) {
     document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
     document.addEventListener('click', event => {
         const node = formula(event);
+        if (node?.closest('#composer-preview') && !node.closest('a') && !event.shiftKey && app.writing.locate(node)) return;
         if (node && !node.closest('a') && !document.getSelection()?.toString()) {
             zoom(node);
             return;

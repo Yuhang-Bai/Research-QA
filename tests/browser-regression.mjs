@@ -327,6 +327,7 @@ test('repeated selected-row clicks preserve the open draft and do not add histor
     const c = await context(t); await seed(c, [problem()]); const p = await open(c, '?item=a');
     let dialogs = 0; p.on('dialog', async dialog => { dialogs++; await dialog.dismiss(); });
     await beginEdit(p, 'Draft title'); await p.locator('.cm-content').fill('Draft body');
+    await p.locator('#library-toggle-btn').click();
     const historyLength = await p.evaluate(() => history.length);
     for (let i = 0; i < 3; i++) await row(p, 'a').locator('a.problem-row-link').click();
     assert.equal(dialogs, 0); assert.equal(await p.evaluate(() => history.length), historyLength);
@@ -341,6 +342,7 @@ test('rejecting sidebar, Trash, and New navigation preserves the draft and route
     let dialogs = 0; p.on('dialog', async dialog => { dialogs++; await dialog.dismiss(); });
     await beginEdit(p, 'Keep this draft'); await p.locator('.cm-content').fill('Uncommitted body');
     await p.locator('#composer-preamble-input').fill('\\newcommand{\\R}{\\mathbb{R}}');
+    await p.locator('#library-toggle-btn').click();
     for (const selector of ['.problem-row[data-item-id="b"] a.problem-row-link', '[data-view-mode="trash"]', '#create-item-btn']) {
         await p.locator(selector).click();
         assert.equal(new URL(p.url()).searchParams.get('item'), 'a');
@@ -358,6 +360,7 @@ test('accepting sidebar navigation discards only the unsaved draft', async t => 
     const c = await context(t); await seed(c, [problem(), problem('b', 'Original B')]); const p = await open(c, '?item=a');
     let dialogs = 0; p.on('dialog', async dialog => { dialogs++; await dialog.accept(); });
     await beginEdit(p, 'Discard this title'); await p.locator('.cm-content').fill('Discard this body');
+    await p.locator('#library-toggle-btn').click();
     await selectRow(p, 'b'); await p.locator('#composer').waitFor({ state: 'hidden' });
     assert.equal(dialogs, 1); assert.equal(await p.locator('#detail-title').innerText(), 'Original B');
     assert.deepEqual((await read(p)).items.map(item => [item.title, item.desc]), [
@@ -546,7 +549,7 @@ test('rejecting draft discard before deleting the selected sidebar row leaves da
         dialogs.push(dialog.message());
         await (/unsaved/i.test(dialog.message()) ? dialog.dismiss() : dialog.accept());
     });
-    await beginEdit(p, 'Keep the selected draft'); await row(p, 'a').click({ button: 'right' });
+    await beginEdit(p, 'Keep the selected draft'); await p.locator('#library-toggle-btn').click(); await row(p, 'a').click({ button: 'right' });
     await until(() => dialogs.some(message => /unsaved/i.test(message)));
     assert.equal((await read(p)).items.length, 2); assert.equal((await read(p)).trash.length, 0);
     assert.equal(new URL(p.url()).searchParams.get('item'), 'a');
@@ -604,6 +607,7 @@ test('sidebar mutations cannot advance an open draft baseline past another tab e
     const c = await context(t); await seed(c, [problem(), problem('b', 'Original B')]);
     const draft = await open(c, '?item=a'), writer = await open(c, '?item=a');
     await beginEdit(draft, 'Local title draft'); await draft.locator('.cm-content').fill('Local competing body');
+    await draft.locator('#library-toggle-btn').click();
     await writer.locator('#edit-problem-btn').click(); await writer.locator('.cm-content').fill('Other tab body'); await save(writer);
     await row(draft, 'b').locator('[data-list-action="pin"]').click();
     await until(async () => (await draft.locator('#toast-stack').innerText()).includes('close the editor'));
@@ -643,7 +647,7 @@ test('a desktop Split draft survives tablet and mobile resizing with Save in vie
     await p.locator('button[data-editor-view="split"]').click();
     await p.setViewportSize({ width: 1100, height: 800 });
     assert.equal(await p.locator('#composer').evaluate(editor => getComputedStyle(editor).position), 'static');
-    assert.equal(await p.locator('#library-sidebar').isVisible(), true); await assertNoHorizontalOverflow(p);
+    assert.equal(await p.locator('#library-sidebar').isVisible(), false); await assertNoHorizontalOverflow(p);
     await p.setViewportSize({ width: 390, height: 844 });
     await until(async () => (await p.locator('#library-toggle-btn').getAttribute('aria-expanded')) === 'false');
     assert.equal(await p.locator('#composer').isVisible(), true);
@@ -873,6 +877,7 @@ test('repeated directory opens, Escape, selection and draft rejection retain one
     const before = await read(p); let discard = false;
     p.on('dialog', dialog => discard ? dialog.accept() : dialog.dismiss());
     await beginEdit(p, 'Protected directory draft'); await p.locator('.cm-content').fill('Synthetic $x^2$ draft');
+    await p.locator('#library-toggle-btn').click();
     for (let i = 0; i < 8; i++) {
         await p.locator('#expand-directory-btn').click();
         await row(p, 'b').locator('a').click();
@@ -1604,13 +1609,12 @@ test('reading preferences stay local and keep the title aligned and the draft in
     assert.equal(await menu.locator('[data-scale="large"]').textContent(), '大');
     await selectRow(p, 'a');
     await p.locator('[data-note-preview="n1"]:not(.note-pending)').waitFor();
-    const mark = p.locator('#problem-emblem');
-    assert.equal(await mark.innerHTML(), await row(p, 'a').locator('.problem-icon').innerHTML());
+    assert.equal(await p.locator('#problem-emblem, .problem-icon').count(), 0);
     await directoryScreenshot(p, 'paper-warm');
     for (const width of [1440, 390, 320]) {
         await p.setViewportSize({ width, height: width === 1440 ? 920 : 720 });
-        const symbol = await mark.boundingBox(), title = await p.locator('#detail-title').boundingBox();
-        assert.ok(title.x - symbol.x - symbol.width <= 14 && Math.abs(title.y - symbol.y) < 4);
+        const title = await p.locator('#detail-title').boundingBox(), statement = await p.locator('#problem-render').boundingBox();
+        assert.ok(Math.abs(title.x - statement.x) < 4);
         await toggle.click();
         const panel = await menu.locator('.reading-popover').boundingBox();
         assert.ok(panel.x >= 0 && panel.x + panel.width <= width + 1, JSON.stringify(panel));
@@ -1700,7 +1704,7 @@ test('rendering: prose edits reuse 100 formulas and zoom, copy and diagnostics n
     assert.equal(await p.evaluate(() => window.conversions), 0);
     await all.first().click({ button: 'right' });
     assert.equal(await p.evaluate(() => window.copiedTex), '$x_{0}$');
-    await all.first().click();
+    await all.first().click({ modifiers: ['Shift'] });
     assert.equal(await p.locator('.math-zoom pre').innerText(), '$x_{0}$');
     await p.keyboard.press('Escape');
     await p.locator('dialog.math-zoom').waitFor({ state: 'hidden' });
@@ -1713,4 +1717,147 @@ test('rendering: prose edits reuse 100 formulas and zoom, copy and diagnostics n
     await input.fill('OK $x$');
     await until(async () => await p.locator('.cm-lintRange-error').count() === 0);
     assert.equal((await read(p)).items[0].desc, item.desc);
+});
+
+test('writing: list density stays local and row actions keep deletion reversible', async t => {
+    const c = await context(t);
+    await seed(c, [problem(), problem('b', 'Other')]);
+    const p = await open(c);
+    const first = row(p, 'a'), before = await read(p);
+    const size = async () => (await first.boundingBox()).height;
+    const normal = await size();
+    await p.locator('#reading-options summary').click();
+    await p.locator('[data-density="compact"]').click();
+    assert.ok(await size() < normal);
+    await p.locator('[data-density="relaxed"]').click();
+    assert.ok(await size() > normal);
+    await p.reload();
+    await first.waitFor();
+    assert.ok(await size() > normal);
+    assert.deepEqual(await read(p), before);
+    assert.deepEqual(await first.locator('.row-status').allTextContents(), ['', '']);
+    await first.hover();
+    p.once('dialog', d => d.accept());
+    await first.locator('[data-list-action="delete"]').click();
+    await until(async () => (await read(p)).trash.length === 1);
+    assert.deepEqual((await read(p)).items.map(item => item.id), ['b']);
+});
+
+test('writing: full screen, resizing, and split preferences preserve the reading layout', async t => {
+    const c = await context(t); await seed(c, [problem()]);
+    const p = await open(c, '?item=a');
+    const edit = p.locator('#edit-problem-btn'), sidebar = p.locator('#library-sidebar');
+    assert.ok(await sidebar.isVisible());
+    const entry = row(p, 'a');
+    await entry.hover();
+    const controls = await entry.locator('.problem-row-actions').boundingBox();
+    const title = await entry.locator('.problem-row-link').boundingBox();
+    assert.ok(title.x + title.width <= controls.x);
+    await edit.click();
+    assert.ok(!await sidebar.isVisible());
+    await p.locator('button[data-editor-view="split"]').click();
+    const handle = p.locator('#split-handle'), box = await handle.boundingBox();
+    await p.mouse.move(box.x + box.width / 2, box.y + 20);
+    await p.mouse.down();
+    await p.mouse.move(box.x + 155, box.y + 20, { steps: 6 });
+    await p.mouse.up();
+    const ratio = await handle.getAttribute('aria-valuenow');
+    assert.ok(+ratio > 55 && +ratio < 70);
+    const input = p.locator('.cm-content'), height = (await input.boundingBox()).height;
+    await p.locator('#focus-editor').click();
+    assert.ok((await input.boundingBox()).height > height);
+    await p.keyboard.press('Escape');
+    assert.equal(await p.locator('#focus-editor').getAttribute('aria-pressed'), 'false');
+    assert.equal(await input.innerText(), 'Original statement');
+    await p.locator('#cancel-composer-btn').click();
+    assert.ok(await sidebar.isVisible());
+    await p.reload();
+    await edit.click();
+    assert.ok(await handle.isVisible());
+    assert.equal(await handle.getAttribute('aria-valuenow'), ratio);
+    await handle.press('Enter');
+    assert.equal(await handle.getAttribute('aria-valuenow'), '50');
+    await p.setViewportSize({ width: 320, height: 640 });
+    await until(async () => (await p.locator('#composer').getAttribute('data-editor-view')) === 'source');
+    await assertNoHorizontalOverflow(p);
+    await p.setViewportSize({ width: 1280, height: 800 });
+    await handle.waitFor();
+    assert.equal(await input.innerText(), 'Original statement');
+});
+
+test('writing: Tab templates navigate fields and custom shortcuts survive reload', async t => {
+    const c = await context(t); await seed(c, [problem()]);
+    const p = await open(c, '?item=a'), edit = p.locator('#edit-problem-btn');
+    await edit.click();
+    await p.locator('#snippet-options').click();
+    await p.locator('.snippet-choices button').last().click();
+    await p.locator('#snippet-shortcut').fill('norm');
+    await p.locator('#snippet-body').fill('\\lVert #{1:x} \\rVert#{}');
+    await p.locator('#snippet-save').click();
+    await p.locator('#snippet-close').click();
+    await p.reload(); await edit.click();
+    const input = p.locator('.cm-content');
+    const expand = async key => {
+        await input.fill(key);
+        await input.press('End');
+        await input.press('Tab');
+    };
+    await expand('norm'); await p.keyboard.type('v');
+    assert.equal(await input.innerText(), '\\lVert v \\rVert');
+    await p.keyboard.press('Tab');
+    await expand('ff');
+    await p.keyboard.type('a'); await p.keyboard.press('Tab');
+    await p.keyboard.type('b'); await p.keyboard.press('Shift+Tab');
+    await p.keyboard.type('c'); await p.keyboard.press('Tab'); await p.keyboard.press('Tab');
+    await p.keyboard.type('+1');
+    assert.equal(await input.innerText(), '\\frac{c}{b}+1');
+    await expand('lem');
+    await p.keyboard.type('Claim');
+    await p.keyboard.press('Tab');
+    await p.keyboard.type('Next');
+    assert.equal(await input.innerText(), '\\begin{lemma}\nClaim\n\\end{lemma}\nNext');
+    assert.equal((await read(p)).items[0].desc, 'Original statement');
+});
+
+test('writing: preview clicks select the correct repeated formula after a prose edit', async t => {
+    const c = await context(t);
+    const item = { ...problem(), desc: 'First $x$, second $x$.\n\n\\begin{lemma}[Test $n$]\nBody $j$\n\\end{lemma}' };
+    await seed(c, [item]);
+    const p = await open(c, '?item=a'); await p.locator('#edit-problem-btn').click();
+    await p.locator('button[data-editor-view="split"]').click();
+    const input = p.locator('.cm-content'), math = p.locator('#composer-preview .rq-math');
+    await math.last().locator('mjx-container').waitFor();
+    await input.press('Control+Home'); await p.keyboard.type('Intro ');
+    await until(async () => (await p.locator('#composer-preview').innerText()).startsWith('Intro '));
+    await math.nth(1).click();
+    await until(() => math.nth(1).evaluate(el => el.classList.contains('editing-math')));
+    assert.equal(await p.evaluate(() => window.getSelection().toString()), '$x$');
+    await p.keyboard.type('replacement');
+    assert.match(await input.innerText(), /^Intro First \$x\$, second replacement/);
+    await until(async () => await math.count() === 3);
+    await p.locator('button[data-editor-view="preview"]').click();
+    await math.nth(1).click();
+    assert.ok(await input.isVisible());
+    assert.equal(await p.evaluate(() => window.getSelection().toString()), '$n$');
+    assert.equal((await read(p)).items[0].desc, item.desc);
+});
+
+test('writing: long drafts scroll both ways and can be unlinked', async t => {
+    const c = await context(t);
+    const desc = Array.from({ length: 90 }, (_, i) => 'Section ' + i + ' $x_{' + i + '}$').join('\n\n');
+    await seed(c, [{ ...problem(), desc }]);
+    const p = await open(c, '?item=a'); await p.locator('#edit-problem-btn').click();
+    await p.locator('button[data-editor-view="split"]').click();
+    const source = p.locator('.cm-scroller'), preview = p.locator('#composer-preview');
+    await preview.locator('mjx-container').last().waitFor({ state: 'attached' });
+    const offset = pane => pane.evaluate(el => el.scrollTop);
+    await source.evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
+    await until(async () => await offset(preview) > 800);
+    await preview.evaluate(el => { el.scrollTop = 0; });
+    await until(async () => await offset(source) < 3);
+    await p.locator('#link-scroll').click();
+    assert.equal(await p.locator('#link-scroll').getAttribute('aria-pressed'), 'false');
+    await source.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await offset(preview), 0);
 });

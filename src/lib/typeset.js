@@ -128,7 +128,7 @@ export async function typesetElement(host) {
         if (!current()) return;
         if (entry.result) {
             node.replaceChildren(entry.result.cloneNode(true));
-            if (node.closest('.rich-text, .note-title, #detail-title') && !node.closest('a')) {
+            if (node.closest('.rich-text, .note-title, #detail-title') && !node.closest('a, #composer-preview')) {
                 node.title = document.documentElement.lang.startsWith('zh')
                     ? '点击放大，右键复制 LaTeX' : 'Click to enlarge. Right-click to copy LaTeX.';
             }

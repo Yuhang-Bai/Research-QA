@@ -108,3 +108,15 @@ test('collapsed previews preserve structure after an introduction and never spli
     assert.equal(html.match(/<li>/g).length, 4);
     assert.equal(renderPreviewDocument('Intro $a_{0123456789}$ after', { length: 10 }).formulas[0].raw, '$a_{0123456789}$');
 });
+
+test('editor offsets follow cached paragraphs, repeated math, theorem and item titles', () => {
+    const paragraphs = new Map();
+    const content = 'A $x$.\n\nB $x$.\n\n\\begin{theorem}[  Test $n$]\nBody $q$\n' +
+        '\\begin{enumerate}\n\\item[$k$] foo $j$.\n\\end{enumerate}\n\\end{theorem}';
+    for (const source of [content, 'Inserted\n\n' + content]) {
+        const { sourceMap, blocks } = renderDocument(source, { paragraphs });
+        assert.deepEqual(sourceMap.map(({ from, to }) => source.slice(from, to)), ['$x$', '$x$', '$n$', '$q$', '$k$', '$j$']);
+        assert.equal(sourceMap[1].from, source.lastIndexOf('$x$'));
+        assert.deepEqual(blocks.slice(-4), ['A $', 'B $', 'Body', ' foo'].map(s => source.indexOf(s)));
+    }
+});

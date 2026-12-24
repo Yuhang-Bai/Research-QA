@@ -14,8 +14,8 @@
             document.documentElement.dataset.boot = 'pending';
         })();
     </script>
-  <script type="module" crossorigin src="./assets/index-BZeKIv_N.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-Csf59zWz.css">
+  <script type="module" crossorigin src="./assets/index-MuWTLzQa.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CBaDQTxQ.css">
 </head>
 <body>
     <div class="modal hidden auth-screen" id="auth-screen">
@@ -69,6 +69,12 @@
                             <legend id="paper-label">Paper</legend>
                             <button type="button" data-paper="white" aria-pressed="true">White</button>
                             <button type="button" data-paper="warm" aria-pressed="false">Warm</button>
+                        </fieldset>
+                        <fieldset>
+                            <legend id="density-label">List density</legend>
+                            <button type="button" data-density="compact" aria-pressed="false">Compact</button>
+                            <button type="button" data-density="normal" aria-pressed="true">Standard</button>
+                            <button type="button" data-density="relaxed" aria-pressed="false">Relaxed</button>
                         </fieldset>
                         <fieldset>
                             <legend id="scale-label">Text size</legend>
@@ -171,7 +177,6 @@
                     </div>
                     <section class="hero-card">
                         <div class="hero-header">
-                            <span id="problem-emblem" aria-hidden="true"></span>
                             <div>
                                 <h2 id="detail-title" tabindex="-1">No problem selected</h2>
                                 <p id="detail-subtitle">Pick a problem on the left to read the statement and research notes.</p>
@@ -218,26 +223,29 @@
             </main>
             <aside class="context-panel hidden" id="context-panel" aria-label="Problem context"></aside>
             <aside class="composer hidden" id="composer">
-                <div class="composer-header">
-                    <div>
+                <div class="writing-head">
+                    <div class="composer-header">
                         <div class="eyebrow" id="composer-mode-label">Edit problem</div>
                         <h2 id="composer-title-text">Content editor</h2>
                     </div>
-                    <button class="icon-btn" id="close-composer-btn" aria-label="Close editor">&times;</button>
-                </div>
-                <div class="composer-form">
-                    <label class="field" id="composer-title-field">
-                        <span>Title</span>
-                        <input type="text" id="composer-title-input" placeholder="Enter a problem title">
-                    </label>
-                    <div id="note-options" class="hidden">
-                        <label class="field"><span id="category-label">Type</span><select id="note-category"></select></label>
-                        <label class="field"><span id="stage-label">Progress</span><select id="note-stage"></select></label>
+                    <div class="composer-form">
+                        <label class="field" id="composer-title-field">
+                            <span>Title</span>
+                            <input type="text" id="composer-title-input" placeholder="Enter a problem title">
+                        </label>
+                        <div id="note-options" class="hidden">
+                            <label class="field"><span id="category-label">Type</span><select id="note-category"></select></label>
+                            <label class="field"><span id="stage-label">Progress</span><select id="note-stage"></select></label>
+                        </div>
+                        <label class="field" id="composer-preamble-field">
+                            <span>LaTeX preamble</span>
+                            <textarea id="composer-preamble-input" rows="4" placeholder="\def\R{\mathbb{R}}"></textarea>
+                        </label>
                     </div>
-                    <label class="field" id="composer-preamble-field">
-                        <span>LaTeX preamble</span>
-                        <textarea id="composer-preamble-input" rows="4" placeholder="\def\R{\mathbb{R}}"></textarea>
-                    </label>
+                    <div class="writing-actions">
+                        <button type="button" class="icon-btn" id="focus-editor" aria-pressed="false"></button>
+                        <button class="icon-btn" id="close-composer-btn" aria-label="Close editor">&times;</button>
+                    </div>
                 </div>
                 <div class="composer-view-tabs" role="group" aria-label="Editor view">
                     <button type="button" data-editor-view="source" aria-pressed="true">Edit</button>
@@ -248,6 +256,8 @@
                         <button type="button" data-math="display">$$</button>
                         <button type="button" data-math="align">align</button>
                     </div>
+                    <button type="button" id="snippet-options" aria-haspopup="dialog" aria-controls="snippet-dialog"></button>
+                    <button type="button" id="link-scroll" aria-pressed="true"></button>
                     <button type="button" id="insert-link-btn">[[ Link ]]</button>
                     <button type="button" id="ai-draft-btn" aria-haspopup="dialog" aria-controls="ai-draft-dialog">AI draft</button>
                 </div>
@@ -257,6 +267,8 @@
                         <div id="editor-host" class="editor-host"></div>
                         <div id="formula-lens" class="rich-text" hidden></div>
                     </div>
+                    <div id="split-handle" tabindex="0" role="separator" aria-orientation="vertical"
+                         aria-controls="editor-host composer-preview" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50"></div>
                     <div class="preview-panel">
                         <div class="panel-caption">Preview</div>
                         <div id="composer-preview" class="rich-text preview-body"></div>
@@ -270,6 +282,26 @@
             </aside>
         </div>
     </div>
+    <dialog class="snippet-dialog" id="snippet-dialog" aria-labelledby="snippet-heading">
+        <header>
+            <h2 id="snippet-heading"></h2>
+            <button type="button" id="snippet-close" class="icon-btn">&times;</button>
+        </header>
+        <p id="snippet-help"></p>
+        <div class="snippet-choices"></div>
+        <label for="snippet-shortcut" id="shortcut-label"></label>
+        <input id="snippet-shortcut" maxlength="24" autocomplete="off" spellcheck="false">
+        <label for="snippet-body" id="snippet-label"></label>
+        <textarea id="snippet-body" rows="5" spellcheck="false"></textarea>
+        <p id="snippet-hint"></p>
+        <p id="snippet-error" role="alert"></p>
+        <footer>
+            <button type="button" id="snippet-reset" class="secondary-btn"></button>
+            <button type="button" id="snippet-remove" class="secondary-btn"></button>
+            <button type="button" id="snippet-insert" class="secondary-btn"></button>
+            <button type="button" id="snippet-save" class="primary-btn"></button>
+        </footer>
+    </dialog>
     <dialog id="ai-draft-dialog" aria-labelledby="ai-heading">
         <header>
             <h2 id="ai-heading">Draft a problem</h2>

@@ -17,6 +17,8 @@ export function createProblemDirectory({ workspace, sidebar, searchInput, compos
     try { preferences = JSON.parse(localStorage.getItem(PREFERENCES_KEY)) || {}; } catch { /* Use defaults if storage is unavailable. */ }
     let width = Number.isFinite(preferences.width) ? Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, preferences.width)) : DEFAULT_WIDTH;
     let collapsed = preferences.collapsed === true;
+    let editingCollapsed = null;
+    const isCollapsed = () => editingCollapsed ?? collapsed;
     let drag = null;
     const save = () => {
         try { localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ width, collapsed })); } catch { /* Layout still works without storage. */ }
@@ -33,8 +35,8 @@ export function createProblemDirectory({ workspace, sidebar, searchInput, compos
     const updateVisibility = () => {
         const home = workspace.classList.contains('route-home');
         if (home) workspace.classList.remove('library-open');
-        const open = home || (narrow.matches ? workspace.classList.contains('library-open') : !collapsed);
-        workspace.classList.toggle('library-collapsed', !home && !narrow.matches && collapsed);
+        const open = home || (narrow.matches ? workspace.classList.contains('library-open') : !isCollapsed());
+        workspace.classList.toggle('library-collapsed', !home && !narrow.matches && isCollapsed());
         toggle.setAttribute('aria-expanded', String(open || dialog.open));
         sidebar.inert = !open && !dialog.open;
         const modalDrawer = !home && narrow.matches && open;
@@ -53,8 +55,9 @@ export function createProblemDirectory({ workspace, sidebar, searchInput, compos
     };
     const setCollapsed = value => {
         if (workspace.classList.contains('route-home')) return;
-        collapsed = value;
-        updateVisibility(); save();
+        if (editingCollapsed === null) { collapsed = value; save(); }
+        else editingCollapsed = value;
+        updateVisibility();
         if (value) toggle.focus();
         else searchInput.focus();
     };
@@ -88,7 +91,7 @@ export function createProblemDirectory({ workspace, sidebar, searchInput, compos
         save();
     };
     resizer.addEventListener('pointerdown', event => {
-        if (event.button !== 0 || narrow.matches || dialog.open || collapsed) return;
+        if (event.button !== 0 || narrow.matches || dialog.open || isCollapsed()) return;
         event.preventDefault();
         drag = { pointerId: event.pointerId, startX: event.clientX, startWidth: sidebar.getBoundingClientRect().width };
         resizer.setPointerCapture(event.pointerId);
@@ -127,5 +130,16 @@ export function createProblemDirectory({ workspace, sidebar, searchInput, compos
     window.addEventListener('resize', () => { finishDrag(); applyWidth(); });
     narrow.addEventListener('change', () => { finishDrag(); setOpen(false); });
     applyWidth(); updateVisibility();
-    return { setOpen, expand, closeExpanded, refresh: updateVisibility, get expanded() { return dialog.open; }, toggle() { narrow.matches ? setOpen(!workspace.classList.contains('library-open')) : setCollapsed(!collapsed); } };
+    return {
+        setOpen, expand, closeExpanded, refresh: updateVisibility,
+        get expanded() { return dialog.open; },
+        editing(active) {
+            editingCollapsed = active ? true : null;
+            setOpen(false);
+        },
+        toggle() {
+            if (narrow.matches) setOpen(!workspace.classList.contains('library-open'));
+            else setCollapsed(!isCollapsed());
+        }
+    };
 }

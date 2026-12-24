@@ -168,7 +168,7 @@ function scan(text) {
             const optional = optionalTitle(text, to);
             if (optional) ({ title, to } = optional);
         }
-        tokens.push({ type, env, title, name: m[2], label: m[4]?.trim(), from: i, to });
+        tokens.push({ type, env, title, titleFrom: to - title.length - 1, name: m[2], label: m[4]?.trim(), from: i, to });
         i = to;
     }
     return { tokens, errors };

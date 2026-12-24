@@ -1,0 +1,138 @@
+/* The work surface stays in one DOM tree when changing modes. */
+.composer {
+    container: writer / inline-size;
+    padding: 12px clamp(12px, 1.6vw, 26px) 0;
+    background: var(--panel-soft);
+}
+.writing-head {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 16px;
+}
+.writing-head .composer-header { padding: 0; min-width: 0; }
+.writing-head #composer-title-text { font-size: 15px; max-width: 15vw; color: var(--ink); }
+.writing-head .composer-form { margin: 0; align-items: start; gap: 12px; }
+.writing-head .field, .writing-head #note-options { min-width: 0; }
+.writing-head #note-options { gap: 8px; }
+.writing-head .field > span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+.writing-head .field input, .writing-head .field textarea, .writing-head #note-options select {
+    height: 35px; min-height: 35px; padding: 6px 10px; border-radius: 6px; border-color: var(--line);
+    width: 100%; color: var(--text); line-height: 1.45;
+}
+.writing-head .field textarea:focus { min-height: min(110px, 17vh); }
+.writing-head #composer-title-input { font-weight: 500; font-size: 15px; }
+.writing-actions { display: flex; align-items: center; gap: 5px; }
+.writing-actions button { display: grid; place-items: center; height: 32px; width: 32px; padding: 0; color: var(--muted); }
+.writing-actions button:hover { background: var(--tint); color: var(--primary-strong); }
+.composer-view-tabs { margin-top: 8px; }
+.composer-view-tabs button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.composer-view-tabs button[hidden], .composer-view-tabs #ai-draft-btn[hidden] { display: none; }
+#snippet-options, #link-scroll { display: inline-flex; align-items: center; gap: 6px; }
+#link-scroll[aria-pressed="true"] { color: var(--primary-strong); background: var(--tint); }
+#link-scroll[aria-pressed="false"] .desk-icon { opacity: .6; }
+#split-handle, .composer:not([data-editor-view="split"]) #link-scroll { display: none; }
+.composer .composer-grid { gap: 0; margin-top: 8px; grid-template-rows: minmax(0, 1fr); }
+.composer .panel-caption { display: none; }
+.composer .editor-host, .composer .preview-body { min-height: 0; border-radius: 8px; }
+.composer .editor-host { overflow: hidden; }
+.composer .preview-body { overflow-anchor: none; }
+.composer .cm-scroller, .composer .preview-body { overscroll-behavior: contain; }
+.composer .cm-content { padding-block: 18px; }
+.composer .cm-line { padding-inline: 12px; }
+.composer-actions { margin-top: 5px; padding-top: 4px; border-top: none; min-height: 47px; }
+.composer .cm-snippetField { background: var(--tint); }
+#composer-preview .rq-math { cursor: text; border-radius: 3px; }
+#composer-preview .rq-math:hover, #composer-preview .editing-math {
+    background: var(--tint); outline: 1px solid color-mix(in srgb, var(--primary), transparent 55%);
+}
+#composer-preview .editing-math mjx-container[display="true"] { background: transparent; }
+#composer-preview .rq-math mjx-container { cursor: inherit; }
+#composer-preview a .rq-math { cursor: pointer; }
+@media (min-width: 761px) {
+    .composer[data-editor-view="split"] .composer-grid {
+        grid-template-columns: minmax(0, calc(var(--split, 50%) - 7px)) 14px minmax(0, 1fr);
+    }
+    .composer[data-editor-view="split"] #split-handle {
+        display: grid; place-items: center; cursor: col-resize;
+        touch-action: none; user-select: none; outline-offset: -3px;
+    }
+    #split-handle::before {
+        content: ""; width: 4px; height: 40px; border-radius: 2px; background: var(--line-strong);
+    }
+    #split-handle:hover::before, #split-handle:focus-visible::before, .resizing #split-handle::before {
+        background: var(--primary); height: 60px;
+    }
+    .composer-grid.resizing { user-select: none; cursor: col-resize; }
+}
+@media (max-width: 760px) {
+    .composer-view-tabs button[data-editor-view="split"], #link-scroll { display: none; }
+}
+html[data-route] .workspace.writing-focus.composer-open {
+    position: fixed; inset: 0; height: 100dvh; grid-template-columns: minmax(0, 1fr);
+    z-index: 35; background: var(--panel);
+}
+.workspace.writing-focus > .sidebar { display: none; }
+.writing-focus .composer { padding: 6px 12px 0; }
+.writing-focus .composer .writing-head { display: flex; justify-content: flex-end; }
+.writing-focus .composer :is(.composer-header, .composer-form) { display: none; }
+.writing-focus .composer-view-tabs { margin: -32px 76px 0 0; min-height: 32px; }
+.writing-focus .composer-actions { min-height: 41px; }
+@container writer (max-width: 900px) {
+    .writing-head { gap: 10px; }
+    .writing-head #composer-title-text { font-size: 14px; max-width: 120px; }
+    #link-scroll span, #snippet-options span { display: none; }
+    .composer-view-tabs { flex-wrap: wrap; }
+    .composer-view-tabs button { padding-inline: 7px; }
+}
+@container writer (max-width: 680px) {
+    .writing-head { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px; }
+    .writing-head .composer-header { display: none; }
+    .writing-head .composer-form { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+    .writing-head #note-options, .writing-head #composer-preamble-field { margin-right: -76px; }
+    .writing-head .field input, .writing-head .field textarea, .writing-head #note-options select {
+        min-height: 32px; height: 32px; padding-block: 4px; font-size: 13px;
+    }
+    .composer-view-tabs { gap: 2px; margin-top: 6px; }
+    .composer-view-tabs button { min-height: 30px; padding-inline: 5px; font-size: 12px; }
+    #math-tools { display: none; }
+}
+@container writer (max-width: 420px) {
+    .writing-focus .composer-view-tabs button { padding-inline: 4px; }
+    .writing-focus .composer-view-tabs { flex-wrap: wrap; }
+    .writing-focus #insert-link-btn { margin-left: 0; }
+}
+.snippet-dialog {
+    width: min(540px, 94vw); max-height: 90dvh; padding: clamp(14px, 3vw, 24px);
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 12px; box-shadow: var(--elevation); font: 14px/1.5 var(--ui);
+}
+.snippet-dialog::backdrop { background: #14284555; }
+.snippet-dialog header, .snippet-dialog footer, .snippet-choices {
+    display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+}
+.snippet-dialog h2 { margin: 0 auto 0 0; color: var(--ink); font-size: 18px; }
+.snippet-dialog p { color: var(--muted); font-size: 13px; margin: 10px 0; }
+.snippet-dialog label { display: block; margin: 14px 0 4px; font-size: 13px; font-weight: 500; }
+.snippet-dialog input, .snippet-dialog textarea, .snippet-choices button {
+    border: 1px solid var(--line-strong); border-radius: 5px; background: var(--panel-soft);
+    font: 14px/1.5 "Cascadia Mono", Consolas, monospace; color: var(--ink); padding: 6px 9px;
+}
+.snippet-dialog input, .snippet-dialog textarea { display: block; width: 100%; resize: vertical; }
+.snippet-choices button { cursor: pointer; }
+.snippet-choices button[aria-pressed="true"] { color: var(--primary-strong); background: var(--tint); border-color: var(--primary); }
+.snippet-dialog footer { justify-content: flex-end; margin-top: 16px; }
+.snippet-dialog footer button { min-height: 32px; padding-inline: 12px; font-size: 13px; }
+.snippet-dialog #snippet-error, #snippet-remove { color: #a33329; }
+.snippet-dialog #snippet-remove { margin-right: auto; }
+.snippet-dialog button:disabled { opacity: .4; cursor: not-allowed; }
+@media (max-width: 440px), (max-height: 680px) {
+    .snippet-dialog { max-height: 95dvh; padding: 12px; }
+    .snippet-dialog p { margin-block: 6px; line-height: 1.4; }
+    .snippet-dialog label { margin-top: 8px; }
+    .snippet-dialog textarea { height: 92px; }
+    .snippet-dialog footer { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; }
+    .snippet-dialog footer button { margin: 0; width: 100%; }
+}

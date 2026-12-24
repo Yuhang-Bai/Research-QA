@@ -13,6 +13,10 @@ const glyphs = {
     toggle: '<path d="m6 9 6 6 6-6"/>',
     notes: '<path d="M4 4h16v12H9l-5 4zM8 8h8m-8 4h5"/>',
     filter: '<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
+    enter: '<path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/>',
+    exit: '<path d="M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"/>',
+    snippets: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M8 15h8"/>',
+    sync: '<path d="M4 5h5v14H4zM15 5h5v14h-5zM7 12h10"/>',
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>'
 };
 
@@ -20,28 +24,9 @@ export function icon(name) {
     return `<svg class="desk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyphs[name]}</svg>`;
 }
 
-// Reuse the same geometry in the directory and the reader, even after a rename.
-const figures = [
-    '<circle cx="10" cy="12" r="7"/><circle cx="14" cy="12" r="7"/>',
-    '<path d="M12 2 22 19H2zM12 2v11m-10 6 10-6 10 6"/>',
-    '<path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/>',
-    '<path d="M2 12Q7-6 12 12t10 0M2 12q5 18 10 0t10 0"/>',
-    '<rect x="5" y="5" width="14" height="14"/><path d="m12 2 10 10-10 10L2 12z"/>',
-    '<circle cx="12" cy="12" r="9"/><path d="m3 12 9-9 9 9-9 9zM3 12h18"/>',
-    '<ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(45 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-45 12 12)"/>',
-    '<path d="M3 16 8 4h12l-5 12zM3 16l3 4h12l3-4-1-12m-5 12 3 4"/>'
-];
-
-export function problemEmblem(id) {
-    let seed = 0;
-    for (const ch of String(id)) seed = (Math.imul(seed, 31) + ch.codePointAt(0)) >>> 0;
-    const tone = (seed + Math.floor(seed / figures.length)) % 5;
-    return `<svg class="figure tone-${tone}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${figures[seed % figures.length]}</svg>`;
-}
-
 function setupReadingOptions(menu) {
     const root = document.documentElement;
-    for (const setting of ['paper', 'scale']) {
+    for (const setting of ['paper', 'scale', 'density']) {
         const key = 'rq_ui_' + setting;
         const buttons = [...menu.querySelectorAll(`[data-${setting}]`)];
         function select(button) {
@@ -148,12 +133,15 @@ export function translateDesk(app) {
     reading.querySelector('summary').setAttribute('aria-label', label);
     document.getElementById('paper-label').textContent = t('Paper', '底色');
     document.getElementById('scale-label').textContent = t('Text size', '字号');
+    document.getElementById('density-label').textContent = t('List density', '列表密度');
+    app.writing.translate();
     const preferences = {
         white: ['White', '纸白'], warm: ['Warm', '暖纸'],
-        small: ['Small', '小'], medium: ['Default', '标准'], large: ['Large', '大']
+        small: ['Small', '小'], medium: ['Default', '标准'], large: ['Large', '大'],
+        compact: ['Compact', '紧凑'], normal: ['Standard', '标准'], relaxed: ['Relaxed', '宽松']
     };
     for (const button of reading.querySelectorAll('button')) {
-        button.textContent = t(...preferences[button.dataset.paper || button.dataset.scale]);
+        button.textContent = t(...preferences[button.dataset.paper || button.dataset.scale || button.dataset.density]);
     }
     app.elements.activeViewButton.insertAdjacentHTML('afterbegin', icon('book'));
     app.elements.trashViewButton.insertAdjacentHTML('afterbegin', icon('delete'));

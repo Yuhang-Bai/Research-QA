@@ -61,31 +61,46 @@ function mathHtml(formula, preamble, anchor) {
 
 // Only split independent paragraphs. Lists, fences, tables and link definitions
 // need the surrounding Markdown document to determine their meaning.
-function renderProse(prose, env, cache) {
+function renderProse(prose, env, cache, offsets, blocks) {
+    function render(text, context) {
+        const tokens = markdown.parse(text, context);
+        const lines = tokens.filter(token => token.map && !token.hidden &&
+            ['paragraph_open', 'heading_open', 'fence', 'code_block', 'list_item_open', 'table_open'].includes(token.type))
+            .map(token => token.map[0]);
+        return { html: markdown.renderer.render(tokens, markdown.options, context), lines };
+    }
+    function emit(result, line = 0) {
+        for (const n of result.lines) blocks.push(offsets[line + n]);
+        return result.html;
+    }
     if (!cache || /^(?:[ \t]|#{1,6}\s|>|[-+*~`=\[]|\d+[.)]\s)|\|/m.test(prose)) {
-        return markdown.render(prose, env);
+        return emit(render(prose, env));
     }
     const marker = new RegExp(env.slot + '(\\d+)\ue001', 'g');
-    return prose.split(/\n{2,}/).map(paragraph => {
+    let line = 0;
+    return prose.split(/(\n{2,})/).map(paragraph => {
+        const start = line;
+        line += paragraph.split('\n').length - 1;
         if (!paragraph.trim()) return '';
         const fragments = [];
         const normalized = paragraph.replace(marker, (_, index) =>
             env.slot + (fragments.push(env.fragments[index]) - 1) + '\ue001');
         const key = JSON.stringify([normalized, fragments]);
-        if (cache.has(key)) return cache.get(key);
-        const html = markdown.render(normalized, { slot: env.slot, fragments });
+        if (cache.has(key)) return emit(cache.get(key), start);
+        const result = render(normalized, { slot: env.slot, fragments });
         if (key.length < 24000) {
-            cache.set(key, html);
+            cache.set(key, result);
             if (cache.size > 512) cache.delete(cache.keys().next().value);
         }
-        return html;
+        return emit(result, start);
     }).join('');
 }
 
-export function renderInlineMath(source, { preamble = '', scope, key = null } = {}) {
+export function renderInlineMath(source, { preamble = '', scope, key = null, sourceMap, offset } = {}) {
     const text = String(source || '').trim();
     let html = '', last = 0;
     for (const node of inlineParts(text)) {
+        if (sourceMap) sourceMap.push({ raw: node.raw, from: node.from + offset, to: node.to + offset });
         const formula = scope ? prepareFormula(node, scope, scope.docs.get(key), []) :
             { tex: node.body.replace(/\\label\{[^{}]*\}/g, ''), display: !node.inline, raw: node.raw };
         formula.start = 0;
@@ -101,7 +116,9 @@ function renderTree(doc, scope, options) {
     let remaining = length, truncated = false;
     let slot = '@\ue000';
     while (doc.text.includes(slot)) slot += '\ue000';
-    const inline = text => renderInlineMath(text, { preamble, scope, key: doc.key });
+    const blocks = [], sourceMap = [];
+    const inline = node => renderInlineMath(node.title, { preamble, scope, key: doc.key, sourceMap,
+        offset: node.titleFrom + node.title.length - node.title.trimStart().length });
     const reference = node => {
         const target = resolveLabel(scope, doc, node.label);
         if (!target) {
@@ -119,34 +136,40 @@ function renderTree(doc, scope, options) {
             const tag = node.env === 'enumerate' ? 'ol' : 'ul';
             let group = [], items = '', label = '';
             const flush = () => {
+                const heading = label ? '<strong>' + inline(label) + '</strong> ' : '';
                 const body = renderChildren(group);
-                if (body || label) items += '<li>' + (label ? '<strong>' + inline(label) + '</strong> ' : '') + body + '</li>';
+                if (body || label) items += '<li>' + heading + body + '</li>';
                 group = [];
             };
             for (const child of node.children) {
-                if (child.type === 'item') { flush(); label = child.title; }
+                if (child.type === 'item') { flush(); label = child.title ? child : null; }
                 else group.push(child);
             }
             flush();
-            return '<' + tag + '>' + items + '</' + tag + '>';
+            return '<' + tag + (options.paragraphs ? ' class="tex-list"' : '') + '>' + items + '</' + tag + '>';
         }
         const name = node.env[0].toUpperCase() + node.env.slice(1);
-        const title = name + (node.number ? ' ' + node.number : '') + (node.title ? ' (' + inline(node.title) + ')' : '');
+        const title = name + (node.number ? ' ' + node.number : '') + (node.title ? ' (' + inline(node) + ')' : '');
         const end = node.env === 'proof' ? '<span class="proof-end">&#9633;</span>' : '';
         return '<section id="' + node.anchorId + '" class="env-block env-' + node.env +
             '"><span class="env-title">' + title + '.</span> ' + renderChildren(node.children) + end + '</section>';
     };
     function renderChildren(children) {
-        let html = '', prose = '', fragments = [];
+        let html = '', prose = '', fragments = [], offsets = [];
         const flush = () => {
-            if (prose.trim()) html += renderProse(prose, { slot, fragments }, options.paragraphs);
+            if (prose.trim()) html += renderProse(prose, { slot, fragments }, options.paragraphs, offsets, blocks);
             prose = '';
             fragments = [];
+            offsets = [];
         };
         for (const node of children) {
             if (truncated) break;
+            if (!offsets.length) offsets.push(node.from);
             if (node.type === 'text') {
                 const value = node.value;
+                for (let i = value.indexOf('\n'); i >= 0 && i < remaining; i = value.indexOf('\n', i + 1)) {
+                    offsets.push(node.from + i + 1);
+                }
                 prose += value.slice(0, remaining);
                 if (value.length > remaining) truncated = true;
                 remaining = Math.max(0, remaining - value.length);
@@ -156,6 +179,7 @@ function renderTree(doc, scope, options) {
             } else if (node.type === 'math') {
                 const formula = prepareFormula(node, scope, doc, issues);
                 formulas.push(formula);
+                sourceMap.push(formula);
                 const snippet = mathHtml(formula, preamble, node.anchorId);
                 if (!node.inline && !prose.slice(prose.lastIndexOf('\n') + 1).trim()) {
                     flush();
@@ -174,7 +198,7 @@ function renderTree(doc, scope, options) {
     }
     let html = options.target ? renderChildren([options.target]) : renderChildren(doc.root.children);
     if (truncated) html += '<span class="excerpt-more">...</span>';
-    return { html, issues, formulas, references: doc.labels };
+    return { html, issues, formulas, sourceMap, blocks, references: doc.labels };
 }
 
 export function renderDocument(source, options = {}) {
